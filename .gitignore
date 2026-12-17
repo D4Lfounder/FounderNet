@@ -1,0 +1,12 @@
+# Secrets and private data: never commit
+*.db
+*.sqlite*
+shadnet.cfg
+duckdns.txt
+server/backups/
+server/bin/
+*.key
+*.pem
+.env
+# The private server address goes in a local config you hand out, not in the repo
+plugin/config.local.*
