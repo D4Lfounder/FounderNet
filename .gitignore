@@ -10,3 +10,8 @@ server/bin/
 .env
 # The private server address goes in a local config you hand out, not in the repo
 plugin/config.local.*
+
+# Build output
+plugin/out/
+plugin/*/build/
+plugin/common/git_ver.h

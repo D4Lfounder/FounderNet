@@ -7,7 +7,8 @@
 - [ ] Beta testers on several firmwares (FounderNet Discord)
 
 ## Phase 1: Logging plugin
-- [ ] GoldHEN plugin that logs every NP call and its arguments while a game goes online
+- [x] GoldHEN plugin that logs every NP call (`plugin/np_logger`)
+- [ ] First log from Portal Knights (CUSA06287 v1.01) on FW 14.02
 
 ## Phase 2: Server up
 - [ ] Build shadNet and host it as the FounderNet server
