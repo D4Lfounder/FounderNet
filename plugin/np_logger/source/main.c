@@ -1,11 +1,13 @@
-// FounderNet NP Logger: Phase 1 GoldHEN plugin.
-// Hooks the PS4's PSN (NP) system functions and logs every call, its
-// arguments and its return value, then passes the call through unchanged.
-// It changes NOTHING about how the game behaves; it only records.
+// FounderNet PS4 plugin (GoldHEN).
 //
-// Log file: /data/FounderNet/logs/<TITLE_ID>.log  (copy it off with GoldHEN FTP)
+// v0.2 "signed in": makes the console report that it is signed in to the
+// network as your FounderNet name, with PS Plus, and logs every PSN (NP) call
+// so we can see what the game does next. Matchmaking is still log-only.
 //
-// Part of FounderNet. License: GPL-2.0-or-later.
+// Config: /data/FounderNet/config.ini   (name=YourName, 3-16 letters/digits/-/_)
+// Log:    /data/FounderNet/logs/<TITLE_ID>.log
+//
+// Part of FounderNet. License: GPL-3.0 (see plugin/README.md).
 
 #include <stdio.h>
 #include <stdint.h>
@@ -15,27 +17,44 @@
 
 #include "plugin_common.h"
 #include <orbis/libkernel.h>
+#include <orbis/UserService.h>
 
-attr_public const char *g_pluginName = "foundernet_np_logger";
-attr_public const char *g_pluginDesc = "FounderNet: logs PSN (NP) calls for research";
+attr_public const char *g_pluginName = "foundernet";
+attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000102; // 1.02
+attr_public uint32_t g_pluginVersion = 0x00000200; // 2.00 (FounderNet v0.2)
+#define FN_VERSION "0.2"
 
-#define LOG_DIR       "/data/FounderNet"
-#define LOG_SUBDIR    "/data/FounderNet/logs"
-#define LOG_DIR2      "/data/GoldHEN/FounderNet"   // backup location
-#define LOG_FIRST_N   30    // log the first N calls of each function in full
-#define LOG_EVERY_N   500   // after that, only every Nth call (stops per-frame spam)
+#define FN_DIR      "/data/FounderNet"
+#define FN_LOGDIR   "/data/FounderNet/logs"
+#define FN_CONFIG   "/data/FounderNet/config.ini"
+#define LOG_FIRST_N 30
+#define LOG_EVERY_N 500
+
+// ---- NP values (from shadPS4's np_manager.h / np_error.h) ----
+#define NP_STATE_SIGNED_IN      2
+#define NP_REACHABILITY_REACHABLE 2
+#define NP_ONLINEID_MAX         16
+
+typedef struct { char data[NP_ONLINEID_MAX]; int8_t term; int8_t dummy[3]; } NpOnlineId;
+typedef struct { NpOnlineId handle; uint8_t opt[8]; uint8_t reserved[8]; } NpId;
+typedef struct { bool authorized; uint8_t reserved[32]; } NpCheckPlusResult;
+
+typedef void (*NpStateCallbackA)(int32_t userId, uint32_t state, void *userdata);
+typedef void (*NpReachCallback)(int32_t userId, uint32_t state, void *userdata);
 
 static struct proc_info g_proc;
 static int g_logFd = -1;
-static OrbisPthreadMutex g_logLock;
+static OrbisPthreadMutex g_lock;
+static char g_name[NP_ONLINEID_MAX + 1] = "FN_Player";
+static uint64_t g_accountId;
 
+// ---------------------------------------------------------------- logging
 static void log_line(const char *fmt, ...)
 {
     if (g_logFd < 0) return;
     char buf[512];
-    uint64_t t = sceKernelGetProcessTime(); // microseconds since process start
+    uint64_t t = sceKernelGetProcessTime();
     int n = snprintf(buf, sizeof(buf), "[%llu.%03llu] ",
                      (unsigned long long)(t / 1000000), (unsigned long long)((t / 1000) % 1000));
     va_list ap;
@@ -44,14 +63,12 @@ static void log_line(const char *fmt, ...)
     va_end(ap);
     if (n > (int)sizeof(buf) - 2) n = sizeof(buf) - 2;
     buf[n++] = '\n';
-    scePthreadMutexLock(&g_logLock);
+    scePthreadMutexLock(&g_lock);
     sceKernelWrite(g_logFd, buf, n);
-    scePthreadMutexUnlock(&g_logLock);
+    scePthreadMutexUnlock(&g_lock);
 }
 
-// Every NP function here takes integer or pointer arguments only. A hook that
-// takes and forwards 8 such arguments passes through any function with up to 8
-// (registers rdi..r9 plus 2 stack slots); unused ones are just ignored.
+// ---------------------------------------------------------------- hook plumbing
 typedef uint64_t (*np_fn8_t)(uint64_t, uint64_t, uint64_t, uint64_t,
                              uint64_t, uint64_t, uint64_t, uint64_t);
 
@@ -63,6 +80,14 @@ typedef struct {
     int installed;
 } HookEntry;
 
+#define LOG_CALL(fn, n, r)                                                                \
+    if ((n) <= LOG_FIRST_N || (n) % LOG_EVERY_N == 0)                                     \
+        log_line(#fn " #%u (0x%llx, 0x%llx, 0x%llx, 0x%llx, 0x%llx, 0x%llx) -> 0x%x",     \
+                 (n), (unsigned long long)a, (unsigned long long)b, (unsigned long long)c, \
+                 (unsigned long long)d, (unsigned long long)e, (unsigned long long)f,     \
+                 (uint32_t)(r))
+
+// Pass-through hook: log and call the real function.
 #define NP_HOOK(fn)                                                                      \
     static Detour Detour_##fn;                                                           \
     static uint32_t Calls_##fn;                                                          \
@@ -70,42 +95,172 @@ typedef struct {
                               uint64_t e, uint64_t f, uint64_t g, uint64_t h)            \
     {                                                                                    \
         uint32_t n = __atomic_add_fetch(&Calls_##fn, 1, __ATOMIC_RELAXED);               \
-        bool show = (n <= LOG_FIRST_N) || (n % LOG_EVERY_N == 0);                        \
         uint64_t r = Detour_Stub(&Detour_##fn, np_fn8_t, a, b, c, d, e, f, g, h);        \
-        if (show)                                                                        \
-            log_line(#fn " #%u (0x%llx, 0x%llx, 0x%llx, 0x%llx, 0x%llx, 0x%llx) -> 0x%x", \
-                     n, (unsigned long long)a, (unsigned long long)b,                    \
-                     (unsigned long long)c, (unsigned long long)d,                       \
-                     (unsigned long long)e, (unsigned long long)f, (uint32_t)r);         \
+        LOG_CALL(fn, n, r);                                                              \
         return r;                                                                        \
     }
 
+// Hand-written hook: body defined below as fn##_impl.
+#define NP_HOOK_CUSTOM(fn)                                                               \
+    static Detour Detour_##fn;                                                           \
+    static uint32_t Calls_##fn;                                                          \
+    static uint64_t fn##_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d,            \
+                              uint64_t e, uint64_t f, uint64_t g, uint64_t h);           \
+    static uint64_t fn##_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,            \
+                              uint64_t e, uint64_t f, uint64_t g, uint64_t h)            \
+    {                                                                                    \
+        uint32_t n = __atomic_add_fetch(&Calls_##fn, 1, __ATOMIC_RELAXED);               \
+        uint64_t r = fn##_impl(a, b, c, d, e, f, g, h);                                  \
+        LOG_CALL(fn, n, r);                                                              \
+        return r;                                                                        \
+    }
+
+#define REAL(fn, ...) Detour_Stub(&Detour_##fn, np_fn8_t, __VA_ARGS__)
+#define IMPL(fn) static uint64_t fn##_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, \
+                                           uint64_t e, uint64_t f, uint64_t g, uint64_t h)
+
 #include "hooks_gen.h"
 
-static int load_module(const char *lib)
+// ---------------------------------------------------------------- fake async requests
+// Requests we answered ourselves (availability, plus checks). PollAsync/WaitAsync
+// report them as finished with result 0 instead of asking Sony's servers.
+#define MAX_FAKE_REQ 64
+static int32_t g_fakeReq[MAX_FAKE_REQ];
+static void fake_req_add(int32_t id)
 {
-    char path[128];
-    snprintf(path, sizeof(path), "/system/common/lib/%s", lib);
-    int h = (int)sceKernelLoadStartModule(path, 0, NULL, 0, NULL, NULL);
-    if (h < 0) h = (int)sceKernelLoadStartModule(lib, 0, NULL, 0, NULL, NULL);
-    log_line("module %s -> handle 0x%x", lib, h);
-    return h;
+    for (int i = 0; i < MAX_FAKE_REQ; i++)
+        if (g_fakeReq[i] == 0 || g_fakeReq[i] == id) { g_fakeReq[i] = id; return; }
+}
+static bool fake_req_has(int32_t id)
+{
+    for (int i = 0; i < MAX_FAKE_REQ; i++) if (g_fakeReq[i] == id) return true;
+    return false;
 }
 
-static void install_hooks(void)
+// ---------------------------------------------------------------- state callbacks
+// Games register a callback to hear when the user signs in. We tell them
+// "signed in" on the next sceNpCheckCallback, the way the real library would.
+static NpStateCallbackA g_stateCb; static void *g_stateUd; static bool g_stateFired;
+static NpReachCallback  g_reachCb; static void *g_reachUd; static bool g_reachFired;
+static int32_t g_userId = -1;
+
+static int32_t user_id(void)
 {
-    const char *curLib = NULL;
-    int handle = -1, ok = 0, missing = 0;
+    if (g_userId == -1) sceUserServiceGetInitialUser(&g_userId);
+    return g_userId;
+}
+
+// ---------------------------------------------------------------- identity answers
+IMPL(sceNpGetState)          // (userId, u32* state)
+{
+    if (b) *(uint32_t *)b = NP_STATE_SIGNED_IN;
+    return 0;
+}
+IMPL(sceNpGetOnlineId)       // (userId, NpOnlineId*)
+{
+    if (!b) return 0x80550003;
+    NpOnlineId *o = (NpOnlineId *)b;
+    memset(o, 0, sizeof(*o));
+    strncpy(o->data, g_name, NP_ONLINEID_MAX);
+    return 0;
+}
+IMPL(sceNpGetNpId)           // (userId, NpId*)
+{
+    if (!b) return 0x80550003;
+    NpId *id = (NpId *)b;
+    memset(id, 0, sizeof(*id));
+    strncpy(id->handle.data, g_name, NP_ONLINEID_MAX);
+    return 0;
+}
+IMPL(sceNpGetAccountIdA)     // (userId, u64* accountId)
+{
+    if (b) *(uint64_t *)b = g_accountId;
+    return 0;
+}
+IMPL(sceNpGetNpReachabilityState) // (userId, u32* state)
+{
+    if (b) *(uint32_t *)b = NP_REACHABILITY_REACHABLE;
+    return 0;
+}
+IMPL(sceNpHasSignedUp)       // (userId, bool*)
+{
+    if (b) *(bool *)b = true;
+    return 0;
+}
+IMPL(sceNpCheckNpAvailability)  { fake_req_add((int32_t)a); return 0; } // (reqId, onlineId*)
+IMPL(sceNpCheckNpAvailabilityA) { fake_req_add((int32_t)a); return 0; } // (reqId, userId)
+IMPL(sceNpCheckNpReachability)  { fake_req_add((int32_t)a); return 0; } // (reqId, userId)
+IMPL(sceNpCheckPlus)         // (reqId, const param*, result*)
+{
+    if (c) ((NpCheckPlusResult *)c)->authorized = true;
+    fake_req_add((int32_t)a);
+    return 0;
+}
+IMPL(sceNpPollAsync)         // (reqId, s32* result) -> 0 = finished
+{
+    if (fake_req_has((int32_t)a)) { if (b) *(int32_t *)b = 0; return 0; }
+    return REAL(sceNpPollAsync, a, b, c, d, e, f, g, h);
+}
+IMPL(sceNpWaitAsync)         // (reqId, s32* result)
+{
+    if (fake_req_has((int32_t)a)) { if (b) *(int32_t *)b = 0; return 0; }
+    return REAL(sceNpWaitAsync, a, b, c, d, e, f, g, h);
+}
+IMPL(sceNpRegisterStateCallbackA)   // (cb, userdata)
+{
+    g_stateCb = (NpStateCallbackA)a; g_stateUd = (void *)b; g_stateFired = false;
+    return REAL(sceNpRegisterStateCallbackA, a, b, c, d, e, f, g, h);
+}
+IMPL(sceNpRegisterNpReachabilityStateCallback) // (cb, userdata)
+{
+    g_reachCb = (NpReachCallback)a; g_reachUd = (void *)b; g_reachFired = false;
+    return REAL(sceNpRegisterNpReachabilityStateCallback, a, b, c, d, e, f, g, h);
+}
+IMPL(sceNpCheckCallback)
+{
+    uint64_t r = REAL(sceNpCheckCallback, a, b, c, d, e, f, g, h);
+    if (g_stateCb && !g_stateFired) {
+        g_stateFired = true;
+        log_line("-> telling game: user 0x%x SIGNED IN as %s", user_id(), g_name);
+        g_stateCb(user_id(), NP_STATE_SIGNED_IN, g_stateUd);
+    }
+    if (g_reachCb && !g_reachFired) {
+        g_reachFired = true;
+        log_line("-> telling game: network REACHABLE");
+        g_reachCb(user_id(), NP_REACHABILITY_REACHABLE, g_reachUd);
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------- installing hooks
+// Libraries can load after the plugin starts (the game loads matchmaking later),
+// so a background thread keeps looking for them.
+static int find_loaded_module(const char *lib)
+{
+    OrbisKernelModule mods[256];
+    size_t count = 0;
+    if (sceKernelGetModuleList(mods, 256, &count) != 0) return -1;
+    for (size_t i = 0; i < count; i++) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo(mods[i], &info) == 0 && strcmp(info.name, lib) == 0)
+            return (int)mods[i];
+    }
+    return -1;
+}
+
+static int install_for_lib(const char *lib, int handle)
+{
+    int ok = 0, missing = 0;
     for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++) {
         HookEntry *e = &g_hooks[i];
-        if (curLib == NULL || strcmp(curLib, e->lib) != 0) {
-            curLib = e->lib;
-            handle = load_module(curLib);
-        }
+        if (e->installed || strcmp(e->lib, lib) != 0) continue;
         void *addr = NULL;
-        if (handle < 0 || sceKernelDlsym(handle, e->name, &addr) != 0 || addr == NULL) {
+        if (sceKernelDlsym(handle, e->name, &addr) != 0 || addr == NULL) {
             log_line("  missing: %s", e->name);
             missing++;
+            e->installed = -1;
             continue;
         }
         Detour_Construct(e->detour, DetourMode_x32);
@@ -113,48 +268,107 @@ static void install_hooks(void)
         e->installed = 1;
         ok++;
     }
-    log_line("hooks installed: %d, missing: %d", ok, missing);
+    log_line("%s (handle 0x%x): %d hooks installed, %d missing", lib, handle, ok, missing);
+    return ok;
 }
 
+static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx" };
+static bool g_libDone[3];
+
+static bool scan_libs(void)
+{
+    bool all = true;
+    for (int i = 0; i < 3; i++) {
+        if (g_libDone[i]) continue;
+        int h = find_loaded_module(g_libs[i]);
+        if (h >= 0) { install_for_lib(g_libs[i], h); g_libDone[i] = true; }
+        else all = false;
+    }
+    return all;
+}
+
+static void *watch_thread(void *arg)
+{
+    // Check every 250 ms for 10 minutes for libraries the game loads later.
+    for (int i = 0; i < 2400 && !scan_libs(); i++) sceKernelUsleep(250000);
+    for (int i = 0; i < 3; i++)
+        if (!g_libDone[i]) log_line("note: %s never loaded by this game", g_libs[i]);
+    scePthreadExit(NULL);
+    return NULL;
+}
+
+// ---------------------------------------------------------------- config
+static void load_config(void)
+{
+    int fd = sceKernelOpen(FN_CONFIG, 0x0000, 0); // O_RDONLY
+    if (fd < 0) {
+        fd = sceKernelOpen(FN_CONFIG, 0x0001 | 0x0200, 0777); // create a starter file
+        if (fd >= 0) {
+            const char *t = "# FounderNet settings\n# Your online name: 3-16 letters, digits, - or _\nname=FN_Player\n";
+            sceKernelWrite(fd, t, strlen(t));
+            sceKernelClose(fd);
+        }
+        return;
+    }
+    char buf[1024];
+    int n = sceKernelRead(fd, buf, sizeof(buf) - 1);
+    sceKernelClose(fd);
+    if (n <= 0) return;
+    buf[n] = 0;
+    char *p = strstr(buf, "name=");
+    if (!p) return;
+    p += 5;
+    int len = 0;
+    char tmp[NP_ONLINEID_MAX + 1];
+    while (p[len] && p[len] != '\r' && p[len] != '\n' && len < NP_ONLINEID_MAX) { tmp[len] = p[len]; len++; }
+    tmp[len] = 0;
+    if (len >= 3) strcpy(g_name, tmp);
+}
+
+static uint64_t name_to_account_id(const char *s)
+{
+    uint64_t h = 1469598103934665603ULL; // FNV-1a, stable per name
+    while (*s) { h ^= (uint8_t)*s++; h *= 1099511628211ULL; }
+    return h | 1;
+}
+
+// ---------------------------------------------------------------- plugin entry
 int32_t attr_public plugin_load(int32_t argc, const char *argv[])
 {
-    final_printf("[FounderNet] %s v%x loading\n", g_pluginName, g_pluginVersion);
-    NotifyStatic("cxml://psnotification/tex_icon_system", "FounderNet logger loaded");
-    int pi = sys_sdk_proc_info(&g_proc);
-    if (pi != 0) strcpy(g_proc.titleid, "UNKNOWN");
-    scePthreadMutexInit(&g_logLock, NULL, "fn_log");
-    char path[128];
-    // Games run in a sandbox where /data is not the real /data. Step out of the
-    // sandbox (GoldHEN SDK) just long enough to create and open the log file;
-    // the open file keeps working after we step back in.
+    final_printf("[FounderNet] v" FN_VERSION " loading\n");
+    if (sys_sdk_proc_info(&g_proc) != 0) strcpy(g_proc.titleid, "UNKNOWN");
+    scePthreadMutexInit(&g_lock, NULL, "fn_log");
+
+    // Games run in a sandbox where /data is not the real /data, so step out of
+    // it (GoldHEN SDK) to open our files, then step back in.
     struct jailbreak_backup jb;
     int jbr = sys_sdk_jailbreak(&jb);
-    sceKernelMkdir(LOG_DIR, 0777);
-    sceKernelMkdir(LOG_SUBDIR, 0777);
-    snprintf(path, sizeof(path), LOG_SUBDIR "/%s.log", g_proc.titleid);
-    g_logFd = sceKernelOpen(path, 0x0001 | 0x0200 | 0x0008, 0777); // O_WRONLY|O_CREAT|O_APPEND
-    if (g_logFd < 0) {
-        int err = g_logFd;
-        sceKernelMkdir(LOG_DIR2, 0777);
-        snprintf(path, sizeof(path), LOG_DIR2 "/%s.log", g_proc.titleid);
-        g_logFd = sceKernelOpen(path, 0x0001 | 0x0200 | 0x0008, 0777);
-        log_line("note: /data/FounderNet not writable (0x%x), using backup folder", err);
-    }
+    sceKernelMkdir(FN_DIR, 0777);
+    sceKernelMkdir(FN_LOGDIR, 0777);
+    char path[128];
+    snprintf(path, sizeof(path), FN_LOGDIR "/%s.log", g_proc.titleid);
+    g_logFd = sceKernelOpen(path, 0x0001 | 0x0200 | 0x0008, 0777); // append
+    load_config();
     if (jbr == 0) sys_sdk_unjailbreak(&jb);
-    else log_line("warning: sandbox escape failed (0x%x), log may be inside the game sandbox", jbr);
-    Notify("cxml://psnotification/tex_icon_system", "FounderNet log: %s",
-           g_logFd >= 0 ? path : "FAILED to open log file");
-    if (pi != 0) log_line("warning: sys_sdk_proc_info failed (0x%x)", pi);
-    log_line("==== FounderNet NP logger v1.02 | %s | %s v%s ====",
-             g_proc.titleid, g_proc.name, g_proc.version);
-    install_hooks();
+
+    g_accountId = name_to_account_id(g_name);
+    log_line("==== FounderNet v" FN_VERSION " | %s | %s v%s | name=%s ====",
+             g_proc.titleid, g_proc.name, g_proc.version, g_name);
+    if (jbr != 0) log_line("warning: sandbox escape failed (0x%x)", jbr);
+
+    Notify("cxml://psnotification/tex_icon_system", "FounderNet v" FN_VERSION ": signed in as %s", g_name);
+
+    if (!scan_libs()) {
+        OrbisPthread t;
+        scePthreadCreate(&t, NULL, watch_thread, NULL, "fn_watch");
+    }
     return 0;
 }
 
 int32_t attr_public plugin_unload(int32_t argc, const char *argv[])
 {
     for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++)
-        if (g_hooks[i].installed) Detour_Destroy(g_hooks[i].detour);
+        if (g_hooks[i].installed == 1) Detour_Destroy(g_hooks[i].detour);
     log_line("==== unloaded ====");
     if (g_logFd >= 0) sceKernelClose(g_logFd);
     return 0;

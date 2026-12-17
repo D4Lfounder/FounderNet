@@ -1,6 +1,12 @@
 # Console plugin
 
-## `np_logger`: Phase 1 research plugin
+## FounderNet plugin (`np_logger` folder)
+
+**v0.2:** the console reports that it is **signed in** as your FounderNet name with PS Plus, and the plugin waits for libraries the game loads later (matchmaking). Matchmaking calls are still only logged.
+
+Your name goes in `/data/FounderNet/config.ini` (`name=YourName`, 3-16 characters). The file is created on first run.
+
+### v0.1: research logger
 A GoldHEN plugin that hooks 124 PSN (NP) system functions (sign-in, Matching2, Signaling) and logs every call to a file. It passes every call through **unchanged**, so the game behaves exactly as it would without the plugin. It only records.
 
 ### Install (any GoldHEN firmware)
