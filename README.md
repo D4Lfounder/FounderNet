@@ -23,6 +23,10 @@ More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Clear game status.** Every game has a page showing what works, what's being tested and what's broken ([docs/GAMES.md](docs/GAMES.md)).
 - **Players vote** on which game gets added next.
 
+## Firmware support
+
+FounderNet runs as a GoldHEN plugin, so it works on **every firmware GoldHEN supports** (currently 5.00 to 14.02) with one build. When GoldHEN adds a firmware, FounderNet works there too. Each game is confirmed per firmware by beta testers; see [docs/GAMES.md](docs/GAMES.md).
+
 ## Rules
 
 - For **jailbroken PS4s only**. Never sign in to real PSN on a console running FounderNet.

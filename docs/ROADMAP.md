@@ -3,7 +3,8 @@
 ## Phase 0: Research
 - [x] List every sceNp* function the plugin must hook ([HOOKS.md](HOOKS.md))
 - [ ] Choose the first test game (peer-to-peer, official servers shut down)
-- [ ] Confirm supported firmware for the GoldHEN plugin
+- [x] Firmware: one GoldHEN plugin build for every GoldHEN-supported firmware (5.00 to 14.02)
+- [ ] Beta testers on several firmwares (FounderNet Discord)
 
 ## Phase 1: Logging plugin
 - [ ] GoldHEN plugin that logs every NP call and its arguments while a game goes online
