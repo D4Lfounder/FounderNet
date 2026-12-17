@@ -9,7 +9,8 @@
 ## Phase 1: Logging plugin
 - [x] GoldHEN plugin that logs every NP call (`plugin/np_logger`)
 - [x] First log from Portal Knights (CUSA06287 v1.01) on FW 14.02: game stops at `sceNpGetOnlineId` = SIGNED_OUT
-- [ ] v0.2: report signed in + PS Plus, hook matchmaking when it loads
+- [x] v0.2: report signed in + PS Plus, hook matchmaking when it loads (see [FINDINGS.md](FINDINGS.md))
+- [ ] v0.3: FounderNet owns the Matching2 context (create/start/stop + events), logs what the game asks next
 
 ## Phase 2: Server up
 - [ ] Build shadNet and host it as the FounderNet server
