@@ -19,7 +19,7 @@
 attr_public const char *g_pluginName = "foundernet_np_logger";
 attr_public const char *g_pluginDesc = "FounderNet: logs PSN (NP) calls for research";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000101; // 1.01
+attr_public uint32_t g_pluginVersion = 0x00000102; // 1.02
 
 #define LOG_DIR       "/data/FounderNet"
 #define LOG_SUBDIR    "/data/FounderNet/logs"
@@ -124,6 +124,11 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[])
     if (pi != 0) strcpy(g_proc.titleid, "UNKNOWN");
     scePthreadMutexInit(&g_logLock, NULL, "fn_log");
     char path[128];
+    // Games run in a sandbox where /data is not the real /data. Step out of the
+    // sandbox (GoldHEN SDK) just long enough to create and open the log file;
+    // the open file keeps working after we step back in.
+    struct jailbreak_backup jb;
+    int jbr = sys_sdk_jailbreak(&jb);
     sceKernelMkdir(LOG_DIR, 0777);
     sceKernelMkdir(LOG_SUBDIR, 0777);
     snprintf(path, sizeof(path), LOG_SUBDIR "/%s.log", g_proc.titleid);
@@ -135,10 +140,12 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[])
         g_logFd = sceKernelOpen(path, 0x0001 | 0x0200 | 0x0008, 0777);
         log_line("note: /data/FounderNet not writable (0x%x), using backup folder", err);
     }
+    if (jbr == 0) sys_sdk_unjailbreak(&jb);
+    else log_line("warning: sandbox escape failed (0x%x), log may be inside the game sandbox", jbr);
     Notify("cxml://psnotification/tex_icon_system", "FounderNet log: %s",
            g_logFd >= 0 ? path : "FAILED to open log file");
     if (pi != 0) log_line("warning: sys_sdk_proc_info failed (0x%x)", pi);
-    log_line("==== FounderNet NP logger v1.01 | %s | %s v%s ====",
+    log_line("==== FounderNet NP logger v1.02 | %s | %s v%s ====",
              g_proc.titleid, g_proc.name, g_proc.version);
     install_hooks();
     return 0;
