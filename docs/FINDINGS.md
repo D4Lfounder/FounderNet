@@ -45,3 +45,10 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 ### Plugin v0.5.1 (diagnostic)
 - Logs the real `sceNpSignalingGetLocalNetInfo` and `sceNetCtlGetNatInfo` results, plus `sceNetCtlGetState/GetInfo/GetResult`.
 - Only if the values are blank (mapped 0, NAT 0, STUN 0), fills them in (mapped = local address, NAT type 2). Both versions are logged.
+
+### Plugin v0.5.1 results
+- Confirmed: Sony's `sceNpSignalingGetLocalNetInfo` returns `local=10.0.0.3 mapped=0.0.0.0 natStatus=0` without PSN. FounderNet repaired it (mapped = local, NAT 2), but the game still gave up 30 ms later, right after `sceNetCtlGetInfo` codes 14 (IP) and 3 (MTU), which both succeeded.
+- No call the game made failed, so the trigger is probably an event Sony's library sends to the game's callbacks.
+
+### Plugin v0.5.2 (diagnostic)
+- Wraps the game's signaling handler (`sceNpSignalingCreateContextA`) and its Matching2 room-event, signaling and context callbacks, and logs every event Sony sends before passing it on unchanged.

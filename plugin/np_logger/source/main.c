@@ -24,8 +24,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000501; // 5.01 (FounderNet v0.5.1)
-#define FN_VERSION "0.5.1"
+attr_public uint32_t g_pluginVersion = 0x00000502; // 5.02 (FounderNet v0.5.2)
+#define FN_VERSION "0.5.2"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -282,11 +282,16 @@ static void m2_send_event(uint16_t ctx, uint16_t event)
     OrbisPthread t;
     scePthreadCreate(&t, NULL, m2_event_thread, p, "fn_m2ev");
 }
+static void wrap_m2_context(uint16_t ctx, uint16_t ev, uint8_t cause, int32_t err, void *ud)
+{
+    log_line("<- Sony matchmaking context event to game: ctx=%u event=0x%x cause=%u error=0x%x", ctx, ev, cause, (uint32_t)err);
+    if (g_m2Cb) g_m2Cb(ctx, ev, cause, err, ud);
+}
 IMPL(sceNpMatching2RegisterContextCallback) // (cb, userdata)
 {
     g_m2Cb = (M2ContextCb)a; g_m2Ud = (void *)b;
-    log_line("matchmaking callback registered: 0x%llx", (unsigned long long)a);
-    return REAL(sceNpMatching2RegisterContextCallback, a, b, c, d, e, f, g, h);
+    log_line("matchmaking callback registered: 0x%llx (wrapped)", (unsigned long long)a);
+    return REAL(sceNpMatching2RegisterContextCallback, a ? (uint64_t)&wrap_m2_context : 0, b, c, d, e, f, g, h);
 }
 IMPL(sceNpMatching2ContextStart)            // (ctxId, timeout)
 {
@@ -556,6 +561,47 @@ IMPL(sceNetCtlGetNatInfo) // (NetCtlNatInfo*)
         log_line("-> FIXED netctl NAT info: stun=1 natType=%d mapped=%s", ni->natType, m);
     }
     return r;
+}
+
+// ---- Watch events Sony's libraries send INTO the game (v0.5.2) ----
+// We register our own wrapper with Sony's library; it logs each event and then
+// calls the game's real callback with exactly the same arguments.
+typedef void (*Cb5)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static Cb5 g_gameSigHandler, g_gameRoomEvCb, g_gameM2SigCb;
+
+static void wrap_sig_handler(uint64_t ctx, uint64_t conn, uint64_t ev, uint64_t err, uint64_t arg, uint64_t x)
+{
+    log_line("<- Sony signaling event to game: ctx=%u conn=%u event=%d error=0x%x",
+             (uint32_t)ctx, (uint32_t)conn, (int32_t)ev, (uint32_t)err);
+    if (g_gameSigHandler) g_gameSigHandler(ctx, conn, ev, err, arg, x);
+}
+static void wrap_room_event(uint64_t ctx, uint64_t room, uint64_t ev, uint64_t data, uint64_t arg, uint64_t x)
+{
+    log_line("<- Sony room event to game: ctx=%u room=0x%llx event=0x%x data=0x%llx",
+             (uint16_t)ctx, (unsigned long long)room, (uint16_t)ev, (unsigned long long)data);
+    if (g_gameRoomEvCb) g_gameRoomEvCb(ctx, room, ev, data, arg, x);
+}
+static void wrap_m2_signaling(uint64_t ctx, uint64_t room, uint64_t member, uint64_t ev, uint64_t err, uint64_t arg)
+{
+    log_line("<- Sony matchmaking-signaling event to game: ctx=%u room=0x%llx member=%u event=0x%x error=0x%x",
+             (uint16_t)ctx, (unsigned long long)room, (uint16_t)member, (uint16_t)ev, (uint32_t)err);
+    if (g_gameM2SigCb) g_gameM2SigCb(ctx, room, member, ev, err, arg);
+}
+IMPL(sceNpSignalingCreateContextA) // (userId, handler, arg, ctxId*)
+{
+    g_gameSigHandler = (Cb5)b;
+    log_line("signaling context: game handler 0x%llx wrapped", (unsigned long long)b);
+    return REAL(sceNpSignalingCreateContextA, a, b ? (uint64_t)&wrap_sig_handler : 0, c, d, e, f, g, h);
+}
+IMPL(sceNpMatching2RegisterRoomEventCallback) // (ctxId, cb, arg)
+{
+    g_gameRoomEvCb = (Cb5)b;
+    return REAL(sceNpMatching2RegisterRoomEventCallback, a, b ? (uint64_t)&wrap_room_event : 0, c, d, e, f, g, h);
+}
+IMPL(sceNpMatching2RegisterSignalingCallback) // (ctxId, cb, arg)
+{
+    g_gameM2SigCb = (Cb5)b;
+    return REAL(sceNpMatching2RegisterSignalingCallback, a, b ? (uint64_t)&wrap_m2_signaling : 0, c, d, e, f, g, h);
 }
 
 // ---------------------------------------------------------------- installing hooks
