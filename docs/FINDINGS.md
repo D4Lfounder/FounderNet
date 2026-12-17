@@ -20,3 +20,11 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 - The `sceSysmoduleLoadModule` hook works: Matching2 is hooked before `sceNpMatching2Initialize`.
 - **Crash** when going online. Cause: GoldHEN's `Detour` copies a function's first instructions into a stub without fixing RIP-relative operands or relative branches. Hooked `sceNpMatching2Initialize` returned 0 but did not really initialize, so every `RegisterContextCallback` returned `0x80550C03` (NOT_INITIALIZED) and the game later crashed creating the context. In v0.2 Initialize ran before the hooks, which is why it worked there.
 - Fix (v0.3.1): our own `fn_hook.c` puts the stub within 2 GB, rewrites RIP-relative operands and relative jumps, and skips any function it cannot move safely (logged as `SKIPPED`). Tested on Linux with `plugin/tests/hooktest`.
+
+### Plugin v0.3.1 (safe hooking)
+- No crash, nothing skipped. `Initialize` now works, so `RegisterContextCallback` returns 0.
+- After our STARTED event the game calls `GetServerId` (we answer 1), `RegisterRoomEventCallback`, `RegisterSignalingCallback`, `SetDefaultRequestOptParam`, then `GetWorldInfoList`.
+- `GetWorldInfoList` went to Sony's library and was never answered. About 3 s later the game retries from the start, gets `0x80550C05`, and shows "can't get online".
+
+### Plugin v0.4
+- FounderNet answers `GetWorldInfoList` itself: it assigns a request id and calls the game's request callback (the per-call optParam, or else the default one) with event `0x0002` and 1 world (id 1).

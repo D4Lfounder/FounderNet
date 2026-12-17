@@ -23,8 +23,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000301; // 3.01 (FounderNet v0.3.1)
-#define FN_VERSION "0.3.1"
+attr_public uint32_t g_pluginVersion = 0x00000400; // 4.00 (FounderNet v0.4)
+#define FN_VERSION "0.4"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -300,6 +300,70 @@ IMPL(sceNpMatching2ContextStop)             // (ctxId)
 IMPL(sceNpMatching2GetServerId)             // (ctxId, u16* serverId)
 {
     if (b) *(uint16_t *)b = FN_SERVER_ID;
+    return 0;
+}
+
+// ---- Matching2 requests answered by FounderNet ----
+// Request results go to the game's request callback: the one in the call's own
+// optParam, or else the context's default (sceNpMatching2SetDefaultRequestOptParam).
+#define M2_REQ_EVENT_GET_WORLD_INFO_LIST 0x0002
+#define FN_WORLD_ID 1
+typedef void (*M2RequestCb)(uint16_t ctx, uint32_t reqId, uint16_t event, int32_t err, const void *data, void *arg);
+typedef struct { M2RequestCb cb; void *arg; uint32_t timeout; uint16_t appId; uint8_t pad[2]; } M2RequestOptParam;
+typedef struct M2World { struct M2World *next; uint32_t worldId; uint32_t lobbiesNum; uint32_t maxLobbyMembersNum;
+                         uint32_t lobbyMembersNum; uint32_t roomsNum; uint32_t roomMembersNum; uint8_t pad[3]; } M2World;
+typedef struct { M2World *world; uint64_t worldNum; } M2GetWorldInfoListResponse;
+
+#define M2_MAX_CTX 8
+static M2RequestOptParam g_m2DefaultOpt[M2_MAX_CTX];
+static uint32_t g_m2NextReq = 1;
+
+typedef struct { uint16_t ctx; uint32_t reqId; uint16_t event; M2RequestOptParam opt; const void *data; } M2Reply;
+static void *m2_reply_thread(void *arg)
+{
+    M2Reply r = *(M2Reply *)arg;
+    sceKernelUsleep(50000); // reply after the call returns, like a real server round trip
+    if (r.opt.cb) {
+        log_line("-> answering request %u (event 0x%x) for context %u", r.reqId, r.event, r.ctx);
+        r.opt.cb(r.ctx, r.reqId, r.event, 0, r.data, r.opt.arg);
+    } else {
+        log_line("!! no request callback for request %u (event 0x%x)", r.reqId, r.event);
+    }
+    scePthreadExit(NULL);
+    return NULL;
+}
+// Give the request an id, write it to the game, and reply on another thread.
+static uint32_t m2_reply(uint16_t ctx, uint16_t event, const void *optParam, uint32_t *assignedReqId, const void *data)
+{
+    static M2Reply slots[16]; static int next;
+    uint32_t id = __atomic_fetch_add(&g_m2NextReq, 1, __ATOMIC_RELAXED);
+    if (assignedReqId) *assignedReqId = id;
+    M2Reply *r = &slots[next++ & 15];
+    r->ctx = ctx; r->reqId = id; r->event = event; r->data = data;
+    if (optParam && ((const M2RequestOptParam *)optParam)->cb) r->opt = *(const M2RequestOptParam *)optParam;
+    else if (ctx < M2_MAX_CTX) r->opt = g_m2DefaultOpt[ctx];
+    else memset(&r->opt, 0, sizeof(r->opt));
+    OrbisPthread t;
+    scePthreadCreate(&t, NULL, m2_reply_thread, r, "fn_m2req");
+    return id;
+}
+IMPL(sceNpMatching2SetDefaultRequestOptParam) // (ctxId, const optParam*)
+{
+    uint16_t ctx = (uint16_t)a;
+    if (b && ctx < M2_MAX_CTX) g_m2DefaultOpt[ctx] = *(const M2RequestOptParam *)b;
+    return REAL(sceNpMatching2SetDefaultRequestOptParam, a, b, c, d, e, f, g, h);
+}
+IMPL(sceNpMatching2GetWorldInfoList) // (ctxId, const req*, const optParam*, u32* assignedReqId)
+{
+    static M2World world;
+    static M2GetWorldInfoListResponse resp;
+    memset(&world, 0, sizeof(world));
+    world.worldId = FN_WORLD_ID;
+    world.maxLobbyMembersNum = 64;
+    resp.world = &world;
+    resp.worldNum = 1;
+    uint32_t id = m2_reply((uint16_t)a, M2_REQ_EVENT_GET_WORLD_INFO_LIST, (const void *)c, (uint32_t *)d, &resp);
+    log_line("world list request %u: replying with 1 FounderNet world (id %d)", id, FN_WORLD_ID);
     return 0;
 }
 
