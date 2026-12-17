@@ -22,8 +22,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000200; // 2.00 (FounderNet v0.2)
-#define FN_VERSION "0.2"
+attr_public uint32_t g_pluginVersion = 0x00000300; // 3.00 (FounderNet v0.3)
+#define FN_VERSION "0.3"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -144,20 +144,30 @@ static NpStateCallbackA g_stateCb; static void *g_stateUd; static bool g_stateFi
 static NpReachCallback  g_reachCb; static void *g_reachUd; static bool g_reachFired;
 static int32_t g_userId = -1;
 
+static void learn_user(uint64_t uid)
+{
+    int32_t u = (int32_t)uid;
+    if (g_userId == -1 && u != -1 && u != 0) { g_userId = u; log_line("learned game user id 0x%x", u); }
+}
 static int32_t user_id(void)
 {
-    if (g_userId == -1) sceUserServiceGetInitialUser(&g_userId);
+    if (g_userId == -1) {
+        int32_t u = -1;
+        if (sceUserServiceGetInitialUser(&u) == 0 && u != -1) g_userId = u;
+    }
     return g_userId;
 }
 
 // ---------------------------------------------------------------- identity answers
 IMPL(sceNpGetState)          // (userId, u32* state)
 {
+    learn_user(a);
     if (b) *(uint32_t *)b = NP_STATE_SIGNED_IN;
     return 0;
 }
 IMPL(sceNpGetOnlineId)       // (userId, NpOnlineId*)
 {
+    learn_user(a);
     if (!b) return 0x80550003;
     NpOnlineId *o = (NpOnlineId *)b;
     memset(o, 0, sizeof(*o));
@@ -166,6 +176,7 @@ IMPL(sceNpGetOnlineId)       // (userId, NpOnlineId*)
 }
 IMPL(sceNpGetNpId)           // (userId, NpId*)
 {
+    learn_user(a);
     if (!b) return 0x80550003;
     NpId *id = (NpId *)b;
     memset(id, 0, sizeof(*id));
@@ -174,22 +185,25 @@ IMPL(sceNpGetNpId)           // (userId, NpId*)
 }
 IMPL(sceNpGetAccountIdA)     // (userId, u64* accountId)
 {
+    learn_user(a);
     if (b) *(uint64_t *)b = g_accountId;
     return 0;
 }
 IMPL(sceNpGetNpReachabilityState) // (userId, u32* state)
 {
+    learn_user(a);
     if (b) *(uint32_t *)b = NP_REACHABILITY_REACHABLE;
     return 0;
 }
 IMPL(sceNpHasSignedUp)       // (userId, bool*)
 {
+    learn_user(a);
     if (b) *(bool *)b = true;
     return 0;
 }
 IMPL(sceNpCheckNpAvailability)  { fake_req_add((int32_t)a); return 0; } // (reqId, onlineId*)
-IMPL(sceNpCheckNpAvailabilityA) { fake_req_add((int32_t)a); return 0; } // (reqId, userId)
-IMPL(sceNpCheckNpReachability)  { fake_req_add((int32_t)a); return 0; } // (reqId, userId)
+IMPL(sceNpCheckNpAvailabilityA) { learn_user(b); fake_req_add((int32_t)a); return 0; } // (reqId, userId)
+IMPL(sceNpCheckNpReachability)  { learn_user(b); fake_req_add((int32_t)a); return 0; } // (reqId, userId)
 IMPL(sceNpCheckPlus)         // (reqId, const param*, result*)
 {
     if (c) ((NpCheckPlusResult *)c)->authorized = true;
@@ -219,6 +233,8 @@ IMPL(sceNpRegisterNpReachabilityStateCallback) // (cb, userdata)
 IMPL(sceNpCheckCallback)
 {
     uint64_t r = REAL(sceNpCheckCallback, a, b, c, d, e, f, g, h);
+    static uint32_t waited;
+    if (user_id() == -1 && ++waited < 50) return r;
     if (g_stateCb && !g_stateFired) {
         g_stateFired = true;
         log_line("-> telling game: user 0x%x SIGNED IN as %s", user_id(), g_name);
@@ -230,6 +246,61 @@ IMPL(sceNpCheckCallback)
         g_reachCb(user_id(), NP_REACHABILITY_REACHABLE, g_reachUd);
     }
     return r;
+}
+
+
+// ---------------------------------------------------------------- matchmaking (Matching2)
+// The game creates its context with Sony's library (valid id), but starting it
+// would contact Sony. FounderNet starts it instead and tells the game "started".
+#define M2_CTX_EVENT_STARTED 0x6F02
+#define M2_CTX_EVENT_STOPPED 0x6F03
+#define M2_CAUSE_CONTEXT_ACTION 11
+#define FN_SERVER_ID 1
+typedef void (*M2ContextCb)(uint16_t ctxId, uint16_t event, uint8_t cause, int32_t err, void *ud);
+static M2ContextCb g_m2Cb; static void *g_m2Ud;
+
+typedef struct { uint16_t ctx; uint16_t event; } M2Pending;
+static void *m2_event_thread(void *arg)
+{
+    M2Pending p = *(M2Pending *)arg;
+    sceKernelUsleep(100000); // let ContextStart return to the game first, like the real library
+    if (g_m2Cb) {
+        log_line("-> telling game: matchmaking context %u event 0x%x", p.ctx, p.event);
+        g_m2Cb(p.ctx, p.event, M2_CAUSE_CONTEXT_ACTION, 0, g_m2Ud);
+    } else {
+        log_line("!! no matchmaking callback registered; cannot send event 0x%x", p.event);
+    }
+    scePthreadExit(NULL);
+    return NULL;
+}
+static void m2_send_event(uint16_t ctx, uint16_t event)
+{
+    static M2Pending slots[8]; static int next;
+    M2Pending *p = &slots[next++ & 7];
+    p->ctx = ctx; p->event = event;
+    OrbisPthread t;
+    scePthreadCreate(&t, NULL, m2_event_thread, p, "fn_m2ev");
+}
+IMPL(sceNpMatching2RegisterContextCallback) // (cb, userdata)
+{
+    g_m2Cb = (M2ContextCb)a; g_m2Ud = (void *)b;
+    log_line("matchmaking callback registered: 0x%llx", (unsigned long long)a);
+    return REAL(sceNpMatching2RegisterContextCallback, a, b, c, d, e, f, g, h);
+}
+IMPL(sceNpMatching2ContextStart)            // (ctxId, timeout)
+{
+    m2_send_event((uint16_t)a, M2_CTX_EVENT_STARTED);
+    return 0;
+}
+IMPL(sceNpMatching2ContextStop)             // (ctxId)
+{
+    m2_send_event((uint16_t)a, M2_CTX_EVENT_STOPPED);
+    return 0;
+}
+IMPL(sceNpMatching2GetServerId)             // (ctxId, u16* serverId)
+{
+    if (b) *(uint16_t *)b = FN_SERVER_ID;
+    return 0;
 }
 
 // ---------------------------------------------------------------- installing hooks
@@ -285,6 +356,31 @@ static bool scan_libs(void)
         else all = false;
     }
     return all;
+}
+
+
+// Hook sceSysmoduleLoadModule so hooks go in the moment the game loads a
+// library, before the game can call anything in it.
+static Detour Detour_sysmod;
+static uint64_t sysmod_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+                            uint64_t e, uint64_t f, uint64_t g, uint64_t h)
+{
+    uint64_t r = Detour_Stub(&Detour_sysmod, np_fn8_t, a, b, c, d, e, f, g, h);
+    log_line("game loaded system module 0x%x -> 0x%x", (uint32_t)a, (uint32_t)r);
+    scan_libs();
+    return r;
+}
+static void hook_sysmodule(void)
+{
+    int h = find_loaded_module("libSceSysmodule.sprx");
+    void *addr = NULL;
+    if (h < 0 || sceKernelDlsym(h, "sceSysmoduleLoadModule", &addr) != 0 || !addr) {
+        log_line("note: could not hook sceSysmoduleLoadModule (using timer only)");
+        return;
+    }
+    Detour_Construct(&Detour_sysmod, DetourMode_x32);
+    Detour_DetourFunction(&Detour_sysmod, (uint64_t)addr, (void *)&sysmod_hook);
+    log_line("watching sceSysmoduleLoadModule");
 }
 
 static void *watch_thread(void *arg)
@@ -359,6 +455,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[])
     Notify("cxml://psnotification/tex_icon_system", "FounderNet v" FN_VERSION ": signed in as %s", g_name);
 
     if (!scan_libs()) {
+        hook_sysmodule();
         OrbisPthread t;
         scePthreadCreate(&t, NULL, watch_thread, NULL, "fn_watch");
     }
