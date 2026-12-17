@@ -18,12 +18,13 @@
 #include "plugin_common.h"
 #include <orbis/libkernel.h>
 #include <orbis/UserService.h>
+#include "fn_hook.h"
 
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000300; // 3.00 (FounderNet v0.3)
-#define FN_VERSION "0.3"
+attr_public uint32_t g_pluginVersion = 0x00000301; // 3.01 (FounderNet v0.3.1)
+#define FN_VERSION "0.3.1"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -75,7 +76,7 @@ typedef uint64_t (*np_fn8_t)(uint64_t, uint64_t, uint64_t, uint64_t,
 typedef struct {
     const char *lib;
     const char *name;
-    Detour *detour;
+    FnHook *detour;
     void *hook;
     int installed;
 } HookEntry;
@@ -89,20 +90,20 @@ typedef struct {
 
 // Pass-through hook: log and call the real function.
 #define NP_HOOK(fn)                                                                      \
-    static Detour Detour_##fn;                                                           \
+    static FnHook Detour_##fn;                                                           \
     static uint32_t Calls_##fn;                                                          \
     static uint64_t fn##_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,            \
                               uint64_t e, uint64_t f, uint64_t g, uint64_t h)            \
     {                                                                                    \
         uint32_t n = __atomic_add_fetch(&Calls_##fn, 1, __ATOMIC_RELAXED);               \
-        uint64_t r = Detour_Stub(&Detour_##fn, np_fn8_t, a, b, c, d, e, f, g, h);        \
+        uint64_t r = ((np_fn8_t)Detour_##fn.stub)(a, b, c, d, e, f, g, h);        \
         LOG_CALL(fn, n, r);                                                              \
         return r;                                                                        \
     }
 
 // Hand-written hook: body defined below as fn##_impl.
 #define NP_HOOK_CUSTOM(fn)                                                               \
-    static Detour Detour_##fn;                                                           \
+    static FnHook Detour_##fn;                                                           \
     static uint32_t Calls_##fn;                                                          \
     static uint64_t fn##_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d,            \
                               uint64_t e, uint64_t f, uint64_t g, uint64_t h);           \
@@ -115,7 +116,7 @@ typedef struct {
         return r;                                                                        \
     }
 
-#define REAL(fn, ...) Detour_Stub(&Detour_##fn, np_fn8_t, __VA_ARGS__)
+#define REAL(fn, ...) ((np_fn8_t)Detour_##fn.stub)(__VA_ARGS__)
 #define IMPL(fn) static uint64_t fn##_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, \
                                            uint64_t e, uint64_t f, uint64_t g, uint64_t h)
 
@@ -233,8 +234,7 @@ IMPL(sceNpRegisterNpReachabilityStateCallback) // (cb, userdata)
 IMPL(sceNpCheckCallback)
 {
     uint64_t r = REAL(sceNpCheckCallback, a, b, c, d, e, f, g, h);
-    static uint32_t waited;
-    if (user_id() == -1 && ++waited < 50) return r;
+    if (g_userId == -1) return r; // wait until the game itself tells us its user id
     if (g_stateCb && !g_stateFired) {
         g_stateFired = true;
         log_line("-> telling game: user 0x%x SIGNED IN as %s", user_id(), g_name);
@@ -334,12 +334,17 @@ static int install_for_lib(const char *lib, int handle)
             e->installed = -1;
             continue;
         }
-        Detour_Construct(e->detour, DetourMode_x32);
-        Detour_DetourFunction(e->detour, (uint64_t)addr, e->hook);
+        char why[96] = "";
+        if (fn_hook_install(e->detour, (uint64_t)addr, e->hook, why, sizeof(why)) != 0) {
+            log_line("  SKIPPED (unsafe to hook): %s: %s", e->name, why);
+            e->installed = -1;
+            missing++;
+            continue;
+        }
         e->installed = 1;
         ok++;
     }
-    log_line("%s (handle 0x%x): %d hooks installed, %d missing", lib, handle, ok, missing);
+    log_line("%s (handle 0x%x): %d hooks installed, %d missing/skipped", lib, handle, ok, missing);
     return ok;
 }
 
@@ -361,11 +366,11 @@ static bool scan_libs(void)
 
 // Hook sceSysmoduleLoadModule so hooks go in the moment the game loads a
 // library, before the game can call anything in it.
-static Detour Detour_sysmod;
+static FnHook Detour_sysmod;
 static uint64_t sysmod_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
                             uint64_t e, uint64_t f, uint64_t g, uint64_t h)
 {
-    uint64_t r = Detour_Stub(&Detour_sysmod, np_fn8_t, a, b, c, d, e, f, g, h);
+    uint64_t r = ((np_fn8_t)Detour_sysmod.stub)(a, b, c, d, e, f, g, h);
     log_line("game loaded system module 0x%x -> 0x%x", (uint32_t)a, (uint32_t)r);
     scan_libs();
     return r;
@@ -378,8 +383,11 @@ static void hook_sysmodule(void)
         log_line("note: could not hook sceSysmoduleLoadModule (using timer only)");
         return;
     }
-    Detour_Construct(&Detour_sysmod, DetourMode_x32);
-    Detour_DetourFunction(&Detour_sysmod, (uint64_t)addr, (void *)&sysmod_hook);
+    char why[96] = "";
+    if (fn_hook_install(&Detour_sysmod, (uint64_t)addr, (void *)&sysmod_hook, why, sizeof(why)) != 0) {
+        log_line("note: could not hook sceSysmoduleLoadModule (%s); using timer only", why);
+        return;
+    }
     log_line("watching sceSysmoduleLoadModule");
 }
 
@@ -465,7 +473,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[])
 int32_t attr_public plugin_unload(int32_t argc, const char *argv[])
 {
     for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++)
-        if (g_hooks[i].installed == 1) Detour_Destroy(g_hooks[i].detour);
+        if (g_hooks[i].installed == 1) fn_hook_remove(g_hooks[i].detour);
     log_line("==== unloaded ====");
     if (g_logFd >= 0) sceKernelClose(g_logFd);
     return 0;

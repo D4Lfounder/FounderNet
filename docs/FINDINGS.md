@@ -15,3 +15,8 @@
 
 ### Next: Phase 3
 Matching2 must be answered by FounderNet instead of Sony's library: the plugin owns the context (create/start/stop), connects to the FounderNet (shadNet) server, and returns context, room and signaling events. Reference: shadPS4 `np_matching2_*` and `np_handler` (about 10k lines of C++ using protobuf), to be ported in smaller pieces.
+
+### Plugin v0.3 (FounderNet starts the Matching2 context)
+- The `sceSysmoduleLoadModule` hook works: Matching2 is hooked before `sceNpMatching2Initialize`.
+- **Crash** when going online. Cause: GoldHEN's `Detour` copies a function's first instructions into a stub without fixing RIP-relative operands or relative branches. Hooked `sceNpMatching2Initialize` returned 0 but did not really initialize, so every `RegisterContextCallback` returned `0x80550C03` (NOT_INITIALIZED) and the game later crashed creating the context. In v0.2 Initialize ran before the hooks, which is why it worked there.
+- Fix (v0.3.1): our own `fn_hook.c` puts the stub within 2 GB, rewrites RIP-relative operands and relative jumps, and skips any function it cannot move safely (logged as `SKIPPED`). Tested on Linux with `plugin/tests/hooktest`.
