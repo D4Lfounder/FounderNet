@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdarg.h>
+#include <stdlib.h>
 
 #include "plugin_common.h"
 #include <orbis/libkernel.h>
@@ -23,8 +24,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000400; // 4.00 (FounderNet v0.4)
-#define FN_VERSION "0.4"
+attr_public uint32_t g_pluginVersion = 0x00000500; // 5.00 (FounderNet v0.5)
+#define FN_VERSION "0.5"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -364,6 +365,145 @@ IMPL(sceNpMatching2GetWorldInfoList) // (ctxId, const req*, const optParam*, u32
     resp.worldNum = 1;
     uint32_t id = m2_reply((uint16_t)a, M2_REQ_EVENT_GET_WORLD_INFO_LIST, (const void *)c, (uint32_t *)d, &resp);
     log_line("world list request %u: replying with 1 FounderNet world (id %d)", id, FN_WORLD_ID);
+    return 0;
+}
+
+// ---- Rooms (hosting), answered locally for now (v0.5) ----
+// Layouts match shadPS4's np_types2.h (sizes checked below).
+typedef struct { uint16_t id; uint8_t pad[6]; uint8_t *data; uint64_t dataSize; } M2BinAttr;
+typedef struct { uint64_t lastUpdate; uint16_t memberId; uint8_t pad[6]; M2BinAttr binAttr; } M2RoomBinAttrInternal;
+typedef struct { uint64_t lastUpdate; M2BinAttr binAttr; } M2RoomMemberBinAttrInternal;
+typedef struct {
+    uint16_t maxSlot; uint8_t teamId; uint8_t pad[5]; uint32_t flags; uint32_t worldId; uint64_t lobbyId;
+    void *roomPasswd; uint64_t *passwdSlotMask; void *groupConfig; uint64_t groupConfigs; void *joinGroupLabel;
+    uint64_t *allowedUser; uint64_t allowedUsers; uint64_t *blockedUser; uint64_t blockedUsers;
+    M2BinAttr *internalBinAttr; uint64_t internalBinAttrs;
+    void *externalSearchIntAttr; uint64_t externalSearchIntAttrs;
+    M2BinAttr *externalSearchBinAttr; uint64_t externalSearchBinAttrs;
+    M2BinAttr *externalBinAttr; uint64_t externalBinAttrs;
+    M2BinAttr *memberInternalBinAttr; uint64_t memberInternalBinAttrs;
+    void *signalingParam;
+} M2CreateJoinRoomRequestA;
+typedef struct {
+    uint16_t publicSlots, privateSlots, openPublicSlots, openPrivateSlots, maxSlot, serverId;
+    uint32_t worldId; uint64_t lobbyId; uint64_t roomId; uint64_t passwdSlotMask; uint64_t joinedSlotMask;
+    void *roomGroup; uint64_t roomGroups; uint32_t flags; uint8_t pad[4];
+    M2RoomBinAttrInternal *internalBinAttr; uint64_t internalBinAttrs;
+} M2RoomDataInternal;
+typedef struct M2MemberA {
+    struct M2MemberA *next; uint64_t joinDate;
+    uint64_t accountId; int32_t platform; uint8_t ppad[4];
+    NpOnlineId onlineId; uint8_t pad[4];
+    uint16_t memberId; uint8_t teamId; uint8_t natType; uint32_t flags;
+    void *roomGroup; M2RoomMemberBinAttrInternal *binAttr; uint64_t binAttrs;
+} M2MemberA;
+typedef struct { M2MemberA *members; uint64_t membersNum; M2MemberA *me; M2MemberA *owner; } M2MemberListA;
+typedef struct { M2RoomDataInternal *roomData; M2MemberListA members; } M2CreateJoinRoomResponseA;
+_Static_assert(sizeof(M2CreateJoinRoomRequestA) == 184, "request size");
+_Static_assert(sizeof(M2RoomDataInternal) == 88, "room data size");
+_Static_assert(sizeof(M2MemberA) == 88, "member size");
+_Static_assert(sizeof(M2BinAttr) == 24, "bin attr size");
+
+#define M2_EV_CREATE_JOIN_ROOM_A   0x7101
+#define M2_EV_SET_ROOM_DATA_EXT    0x0004
+#define M2_EV_SET_USER_INFO        0x0007
+#define M2_EV_LEAVE_ROOM           0x0103
+#define M2_EV_SET_ROOM_DATA_INT    0x0109
+#define M2_EV_SET_MEMBER_DATA_INT  0x010B
+#define M2_MEMBER_FLAG_OWNER       0x80000000u
+#define M2_NAT_TYPE2               2
+
+static M2RoomDataInternal g_room;
+static M2MemberA g_me;
+static M2CreateJoinRoomResponseA g_createResp;
+static uint64_t g_roomId;
+
+static uint8_t *dup_bytes(const uint8_t *src, uint64_t n)
+{
+    if (!src || !n) return NULL;
+    uint8_t *d = (uint8_t *)malloc(n);
+    if (d) memcpy(d, src, n);
+    return d;
+}
+
+IMPL(sceNpMatching2CreateJoinRoomA) // (ctxId, const req*, const optParam*, u32* assignedReqId)
+{
+    const M2CreateJoinRoomRequestA *rq = (const M2CreateJoinRoomRequestA *)b;
+    uint64_t now = sceKernelGetProcessTime();
+    g_roomId = (g_accountId & 0xFFFFFFFFull) << 16 | (now & 0xFFFF);
+    memset(&g_room, 0, sizeof(g_room));
+    memset(&g_me, 0, sizeof(g_me));
+    uint16_t slots = rq && rq->maxSlot ? rq->maxSlot : 4;
+    g_room.maxSlot = slots;
+    g_room.publicSlots = slots;
+    g_room.openPublicSlots = slots - 1;
+    g_room.serverId = FN_SERVER_ID;
+    g_room.worldId = rq && rq->worldId ? rq->worldId : FN_WORLD_ID;
+    g_room.lobbyId = rq ? rq->lobbyId : 0;
+    g_room.roomId = g_roomId;
+    g_room.joinedSlotMask = 1;
+    g_room.flags = rq ? rq->flags : 0;
+    // Keep the room's internal attributes the game set, so it can read them back.
+    if (rq && rq->internalBinAttr && rq->internalBinAttrs) {
+        g_room.internalBinAttrs = rq->internalBinAttrs;
+        g_room.internalBinAttr = (M2RoomBinAttrInternal *)calloc(rq->internalBinAttrs, sizeof(M2RoomBinAttrInternal));
+        for (uint64_t i = 0; g_room.internalBinAttr && i < rq->internalBinAttrs; i++) {
+            M2RoomBinAttrInternal *o = &g_room.internalBinAttr[i];
+            o->lastUpdate = now; o->memberId = 1;
+            o->binAttr.id = rq->internalBinAttr[i].id;
+            o->binAttr.dataSize = rq->internalBinAttr[i].dataSize;
+            o->binAttr.data = dup_bytes(rq->internalBinAttr[i].data, rq->internalBinAttr[i].dataSize);
+        }
+    }
+    g_me.joinDate = now;
+    g_me.accountId = g_accountId;
+    g_me.platform = 3; // PS4
+    strncpy(g_me.onlineId.data, g_name, NP_ONLINEID_MAX);
+    g_me.memberId = 1;
+    g_me.teamId = rq ? rq->teamId : 0;
+    g_me.natType = M2_NAT_TYPE2;
+    g_me.flags = M2_MEMBER_FLAG_OWNER;
+    if (rq && rq->memberInternalBinAttr && rq->memberInternalBinAttrs) {
+        g_me.binAttrs = rq->memberInternalBinAttrs;
+        g_me.binAttr = (M2RoomMemberBinAttrInternal *)calloc(rq->memberInternalBinAttrs, sizeof(M2RoomMemberBinAttrInternal));
+        for (uint64_t i = 0; g_me.binAttr && i < rq->memberInternalBinAttrs; i++) {
+            g_me.binAttr[i].lastUpdate = now;
+            g_me.binAttr[i].binAttr.id = rq->memberInternalBinAttr[i].id;
+            g_me.binAttr[i].binAttr.dataSize = rq->memberInternalBinAttr[i].dataSize;
+            g_me.binAttr[i].binAttr.data = dup_bytes(rq->memberInternalBinAttr[i].data, rq->memberInternalBinAttr[i].dataSize);
+        }
+    }
+    g_createResp.roomData = &g_room;
+    g_createResp.members.members = &g_me;
+    g_createResp.members.membersNum = 1;
+    g_createResp.members.me = &g_me;
+    g_createResp.members.owner = &g_me;
+    log_line("create room: maxSlot=%u world=%u flags=0x%x internalAttrs=%llu externalAttrs=%llu searchInt=%llu searchBin=%llu memberAttrs=%llu",
+             slots, g_room.worldId, g_room.flags,
+             (unsigned long long)(rq ? rq->internalBinAttrs : 0), (unsigned long long)(rq ? rq->externalBinAttrs : 0),
+             (unsigned long long)(rq ? rq->externalSearchIntAttrs : 0), (unsigned long long)(rq ? rq->externalSearchBinAttrs : 0),
+             (unsigned long long)(rq ? rq->memberInternalBinAttrs : 0));
+    uint32_t id = m2_reply((uint16_t)a, M2_EV_CREATE_JOIN_ROOM_A, (const void *)c, (uint32_t *)d, &g_createResp);
+    log_line("room 0x%llx created locally (request %u); you are the owner", (unsigned long long)g_roomId, id);
+    return 0;
+}
+// Room updates a host sends: accept them (local room for now) so the game carries on.
+#define M2_ACCEPT(fn, ev, what)                                                         \
+    IMPL(fn) {                                                                          \
+        uint32_t id = m2_reply((uint16_t)a, ev, (const void *)c, (uint32_t *)d, NULL);  \
+        log_line(what " accepted (request %u)", id);                                   \
+        return 0;                                                                       \
+    }
+M2_ACCEPT(sceNpMatching2SetRoomDataExternal, M2_EV_SET_ROOM_DATA_EXT, "set room data (external)")
+M2_ACCEPT(sceNpMatching2SetRoomDataInternal, M2_EV_SET_ROOM_DATA_INT, "set room data (internal)")
+M2_ACCEPT(sceNpMatching2SetRoomMemberDataInternal, M2_EV_SET_MEMBER_DATA_INT, "set member data")
+M2_ACCEPT(sceNpMatching2SetUserInfo, M2_EV_SET_USER_INFO, "set user info")
+IMPL(sceNpMatching2LeaveRoom)
+{
+    static uint64_t leftRoom;
+    leftRoom = g_roomId;
+    uint32_t id = m2_reply((uint16_t)a, M2_EV_LEAVE_ROOM, (const void *)c, (uint32_t *)d, &leftRoom);
+    log_line("leave room 0x%llx (request %u)", (unsigned long long)g_roomId, id);
     return 0;
 }
 

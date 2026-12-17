@@ -28,3 +28,12 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.4
 - FounderNet answers `GetWorldInfoList` itself: it assigns a request id and calls the game's request callback (the per-call optParam, or else the default one) with event `0x0002` and 1 world (id 1).
+
+### Plugin v0.4 (world list)
+- The world list reply worked: the game opens its online menus and lets the player go to world creation.
+- On create, the game calls `sceNpGetNpReachabilityState` (answered reachable), `sceNpCheckPlus` (answered authorized), then `sceNpMatching2CreateJoinRoomA`. That went to Sony's library, was never answered, and the game showed "can't connect".
+
+### Plugin v0.5 (hosting, local)
+- `CreateJoinRoomA` is answered with a room hosted on this console: the player is owner (member 1, NAT type 2), and the internal and member attributes the game sent are kept. Event `0x7101`.
+- `SetRoomDataExternal/Internal`, `SetRoomMemberDataInternal`, `SetUserInfo` and `LeaveRoom` are accepted so the host flow can continue.
+- Next: send rooms to the FounderNet server so other consoles can find (`SearchRoom`) and join (`JoinRoom`) them.
