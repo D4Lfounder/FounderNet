@@ -24,8 +24,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000500; // 5.00 (FounderNet v0.5)
-#define FN_VERSION "0.5"
+attr_public uint32_t g_pluginVersion = 0x00000501; // 5.01 (FounderNet v0.5.1)
+#define FN_VERSION "0.5.1"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -507,6 +507,57 @@ IMPL(sceNpMatching2LeaveRoom)
     return 0;
 }
 
+// ---- Network info the game checks before connecting (v0.5.1) ----
+// Sony fills these from its own servers; without PSN they can come back blank.
+// Log the real values, and only if they are blank give the game usable ones.
+#define FN_NAT_TYPE2 2
+typedef struct { uint64_t size; uint32_t localAddr; uint32_t mappedAddr; int32_t natStatus; uint32_t pad; } SigNetInfo;
+typedef struct { uint32_t size; int32_t stunStatus; int32_t natType; uint32_t mappedAddr; } NetCtlNatInfo;
+_Static_assert(sizeof(SigNetInfo) == 0x18, "signaling net info size");
+_Static_assert(sizeof(NetCtlNatInfo) == 0x10, "netctl nat info size");
+static uint32_t g_localAddr; // network byte order, learned from the real calls
+
+static void ip_str(uint32_t nbo, char *out)
+{
+    const uint8_t *b = (const uint8_t *)&nbo;
+    snprintf(out, 16, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+}
+
+IMPL(sceNpSignalingGetLocalNetInfo) // (ctxId, SigNetInfo*)
+{
+    uint64_t r = REAL(sceNpSignalingGetLocalNetInfo, a, b, c, d, e, f, g, h);
+    SigNetInfo *ni = (SigNetInfo *)b;
+    if (!ni) return r;
+    char l[16], m[16];
+    ip_str(ni->localAddr, l); ip_str(ni->mappedAddr, m);
+    log_line("signaling net info (Sony): ret=0x%x local=%s mapped=%s natStatus=%d", (uint32_t)r, l, m, ni->natStatus);
+    if (ni->localAddr) g_localAddr = ni->localAddr;
+    if ((int32_t)r == 0 && (ni->mappedAddr == 0 || ni->natStatus == 0)) {
+        if (ni->mappedAddr == 0) ni->mappedAddr = ni->localAddr;
+        if (ni->natStatus == 0) ni->natStatus = FN_NAT_TYPE2;
+        ip_str(ni->mappedAddr, m);
+        log_line("-> FIXED signaling net info: mapped=%s natStatus=%d", m, ni->natStatus);
+    }
+    return r;
+}
+IMPL(sceNetCtlGetNatInfo) // (NetCtlNatInfo*)
+{
+    uint64_t r = REAL(sceNetCtlGetNatInfo, a, b, c, d, e, f, g, h);
+    NetCtlNatInfo *ni = (NetCtlNatInfo *)a;
+    if (!ni) return r;
+    char m[16];
+    ip_str(ni->mappedAddr, m);
+    log_line("netctl NAT info (Sony): ret=0x%x stun=%d natType=%d mapped=%s", (uint32_t)r, ni->stunStatus, ni->natType, m);
+    if ((int32_t)r == 0 && (ni->stunStatus == 0 || ni->natType == 0 || ni->mappedAddr == 0)) {
+        ni->stunStatus = 1;
+        if (ni->natType == 0) ni->natType = FN_NAT_TYPE2;
+        if (ni->mappedAddr == 0) ni->mappedAddr = g_localAddr;
+        ip_str(ni->mappedAddr, m);
+        log_line("-> FIXED netctl NAT info: stun=1 natType=%d mapped=%s", ni->natType, m);
+    }
+    return r;
+}
+
 // ---------------------------------------------------------------- installing hooks
 // Libraries can load after the plugin starts (the game loads matchmaking later),
 // so a background thread keeps looking for them.
@@ -552,13 +603,14 @@ static int install_for_lib(const char *lib, int handle)
     return ok;
 }
 
-static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx" };
-static bool g_libDone[3];
+static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx", "libSceNetCtl.sprx" };
+#define FN_NLIBS ((int)(sizeof(g_libs) / sizeof(g_libs[0])))
+static bool g_libDone[FN_NLIBS];
 
 static bool scan_libs(void)
 {
     bool all = true;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < FN_NLIBS; i++) {
         if (g_libDone[i]) continue;
         int h = find_loaded_module(g_libs[i]);
         if (h >= 0) { install_for_lib(g_libs[i], h); g_libDone[i] = true; }
@@ -599,7 +651,7 @@ static void *watch_thread(void *arg)
 {
     // Check every 250 ms for 10 minutes for libraries the game loads later.
     for (int i = 0; i < 2400 && !scan_libs(); i++) sceKernelUsleep(250000);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < FN_NLIBS; i++)
         if (!g_libDone[i]) log_line("note: %s never loaded by this game", g_libs[i]);
     scePthreadExit(NULL);
     return NULL;

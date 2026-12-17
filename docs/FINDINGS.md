@@ -37,3 +37,11 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 - `CreateJoinRoomA` is answered with a room hosted on this console: the player is owner (member 1, NAT type 2), and the internal and member attributes the game sent are kept. Event `0x7101`.
 - `SetRoomDataExternal/Internal`, `SetRoomMemberDataInternal`, `SetUserInfo` and `LeaveRoom` are accepted so the host flow can continue.
 - Next: send rooms to the FounderNet server so other consoles can find (`SearchRoom`) and join (`JoinRoom`) them.
+
+### Plugin v0.5 (hosting, local)
+- `CreateJoinRoomA` was answered (room created, owner) and the game moved on: `sceNpSignalingCreateContextA` OK, then `sceNpSignalingGetLocalNetInfo` (Sony's library) OK. 30 ms later the game deleted the signaling context, left the room, and showed "connection error, can't connect to server".
+- Most likely cause: without PSN, Sony's library cannot learn the public (mapped) address and NAT type, so the game rejects the network info. Not confirmed yet.
+
+### Plugin v0.5.1 (diagnostic)
+- Logs the real `sceNpSignalingGetLocalNetInfo` and `sceNetCtlGetNatInfo` results, plus `sceNetCtlGetState/GetInfo/GetResult`.
+- Only if the values are blank (mapped 0, NAT 0, STUN 0), fills them in (mapped = local address, NAT type 2). Both versions are logged.

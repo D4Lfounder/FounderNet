@@ -116,7 +116,7 @@ NP_HOOK(sceNpSignalingGetConnectionInfo)
 NP_HOOK(sceNpSignalingGetConnectionInfoA)
 NP_HOOK(sceNpSignalingGetConnectionStatus)
 NP_HOOK(sceNpSignalingGetContextOption)
-NP_HOOK(sceNpSignalingGetLocalNetInfo)
+NP_HOOK_CUSTOM(sceNpSignalingGetLocalNetInfo)
 NP_HOOK(sceNpSignalingGetMemoryInfo)
 NP_HOOK(sceNpSignalingGetPeerNetInfo)
 NP_HOOK(sceNpSignalingGetPeerNetInfoA)
@@ -125,6 +125,10 @@ NP_HOOK(sceNpSignalingInitialize)
 NP_HOOK(sceNpSignalingSetContextOption)
 NP_HOOK(sceNpSignalingTerminate)
 NP_HOOK(sceNpSignalingTerminateConnection)
+NP_HOOK_CUSTOM(sceNetCtlGetNatInfo)
+NP_HOOK(sceNetCtlGetState)
+NP_HOOK(sceNetCtlGetInfo)
+NP_HOOK(sceNetCtlGetResult)
 
 static HookEntry g_hooks[] = {
     { "libSceNpManager.sprx", "sceNpAbortRequest", &Detour_sceNpAbortRequest, (void*)&sceNpAbortRequest_hook, 0 },
@@ -251,4 +255,8 @@ static HookEntry g_hooks[] = {
     { "libSceNpSignaling.sprx", "sceNpSignalingSetContextOption", &Detour_sceNpSignalingSetContextOption, (void*)&sceNpSignalingSetContextOption_hook, 0 },
     { "libSceNpSignaling.sprx", "sceNpSignalingTerminate", &Detour_sceNpSignalingTerminate, (void*)&sceNpSignalingTerminate_hook, 0 },
     { "libSceNpSignaling.sprx", "sceNpSignalingTerminateConnection", &Detour_sceNpSignalingTerminateConnection, (void*)&sceNpSignalingTerminateConnection_hook, 0 },
+    { "libSceNetCtl.sprx", "sceNetCtlGetNatInfo", &Detour_sceNetCtlGetNatInfo, (void*)&sceNetCtlGetNatInfo_hook, 0 },
+    { "libSceNetCtl.sprx", "sceNetCtlGetState", &Detour_sceNetCtlGetState, (void*)&sceNetCtlGetState_hook, 0 },
+    { "libSceNetCtl.sprx", "sceNetCtlGetInfo", &Detour_sceNetCtlGetInfo, (void*)&sceNetCtlGetInfo_hook, 0 },
+    { "libSceNetCtl.sprx", "sceNetCtlGetResult", &Detour_sceNetCtlGetResult, (void*)&sceNetCtlGetResult_hook, 0 },
 };
