@@ -1,7 +1,7 @@
 # Roadmap
 
 ## Phase 0: Research
-- [ ] List every sceNp* function the plugin must hook (using shadPS4's versions as the reference)
+- [x] List every sceNp* function the plugin must hook ([HOOKS.md](HOOKS.md))
 - [ ] Choose the first test game (peer-to-peer, official servers shut down)
 - [ ] Confirm supported firmware for the GoldHEN plugin
 
