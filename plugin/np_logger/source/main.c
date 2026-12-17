@@ -19,10 +19,11 @@
 attr_public const char *g_pluginName = "foundernet_np_logger";
 attr_public const char *g_pluginDesc = "FounderNet: logs PSN (NP) calls for research";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000100; // 1.00
+attr_public uint32_t g_pluginVersion = 0x00000101; // 1.01
 
 #define LOG_DIR       "/data/FounderNet"
 #define LOG_SUBDIR    "/data/FounderNet/logs"
+#define LOG_DIR2      "/data/GoldHEN/FounderNet"   // backup location
 #define LOG_FIRST_N   30    // log the first N calls of each function in full
 #define LOG_EVERY_N   500   // after that, only every Nth call (stops per-frame spam)
 
@@ -118,17 +119,26 @@ static void install_hooks(void)
 int32_t attr_public plugin_load(int32_t argc, const char *argv[])
 {
     final_printf("[FounderNet] %s v%x loading\n", g_pluginName, g_pluginVersion);
-    if (sys_sdk_proc_info(&g_proc) != 0) {
-        final_printf("[FounderNet] could not get process info\n");
-        return 0;
-    }
+    NotifyStatic("cxml://psnotification/tex_icon_system", "FounderNet logger loaded");
+    int pi = sys_sdk_proc_info(&g_proc);
+    if (pi != 0) strcpy(g_proc.titleid, "UNKNOWN");
     scePthreadMutexInit(&g_logLock, NULL, "fn_log");
+    char path[128];
     sceKernelMkdir(LOG_DIR, 0777);
     sceKernelMkdir(LOG_SUBDIR, 0777);
-    char path[128];
     snprintf(path, sizeof(path), LOG_SUBDIR "/%s.log", g_proc.titleid);
     g_logFd = sceKernelOpen(path, 0x0001 | 0x0200 | 0x0008, 0777); // O_WRONLY|O_CREAT|O_APPEND
-    log_line("==== FounderNet NP logger v1.00 | %s | %s v%s ====",
+    if (g_logFd < 0) {
+        int err = g_logFd;
+        sceKernelMkdir(LOG_DIR2, 0777);
+        snprintf(path, sizeof(path), LOG_DIR2 "/%s.log", g_proc.titleid);
+        g_logFd = sceKernelOpen(path, 0x0001 | 0x0200 | 0x0008, 0777);
+        log_line("note: /data/FounderNet not writable (0x%x), using backup folder", err);
+    }
+    Notify("cxml://psnotification/tex_icon_system", "FounderNet log: %s",
+           g_logFd >= 0 ? path : "FAILED to open log file");
+    if (pi != 0) log_line("warning: sys_sdk_proc_info failed (0x%x)", pi);
+    log_line("==== FounderNet NP logger v1.01 | %s | %s v%s ====",
              g_proc.titleid, g_proc.name, g_proc.version);
     install_hooks();
     return 0;
