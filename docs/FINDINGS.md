@@ -76,3 +76,7 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.6.1
 - FounderNet answers every web API request (no PSN): PUT/DELETE → 204, others → 200 `{}`, session create → 200 with sessionId.
+
+### Plugin v0.6.1 results: HOSTING WORKS
+- Portal Knights loads into the hosted world. Session create answered (200 + sessionId), presence PUT answered (204), later commerce/entitlement GETs answered (200 {}). The in-game invite button works.
+- Rooms and the session still exist only on the host console. Next: register rooms with the FounderNet server so a second console can find and join them.
