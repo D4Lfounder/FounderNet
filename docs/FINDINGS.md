@@ -92,3 +92,8 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.7.1
 - Sends SetClientVersion (`FounderNet-0.7.1`) after login; logs the server's sign-out message; reconnects after a lost connection.
+
+### Plugin v0.7.1 results: SERVER HOSTING WORKS
+- Signed in to the FounderNet server (new account), version check passed, STUN reply received.
+- Hosting registered room 0x1 on the server (member 17); leaving the world sent LeaveRoom (ok). Session create/leave answered.
+- Note: a fixed password in config.ini avoids the earlier mismatch when the saved password was lost.
