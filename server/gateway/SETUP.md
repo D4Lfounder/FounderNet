@@ -12,12 +12,14 @@ Add or set these lines, then restart the FounderNet server:
 MemberApiEnabled=true
 MemberApiHost=127.0.0.1
 MemberApiPort=31360
+MemberApiKey=<48 random letters and digits>
 RegistrationSecretKey=<an invite code you make up>
 ```
 
 - `MemberApiHost=127.0.0.1` keeps the member API on this PC only. Don't port-forward 31360.
-- On first start the server makes a `MemberApiKey` and writes it into `shadnet.cfg`. Copy that value into
-  `C:\FounderNet\server\member_api_key.txt` (one line, nothing else). That file must never go in the repo.
+- Make up a long random `MemberApiKey` (48 letters and digits) and add it as `MemberApiKey=<key>`. The server
+  only generates one itself when the member API is open to other computers, which it isn't here.
+  Put the same key, alone on one line, in `C:\FounderNet\server\member_api_key.txt`. Never put it in the repo.
 - `RegistrationSecretKey` makes sign-up invite-only. Give the code only to people you want on FounderNet.
   It also stops accounts being made any other way, so the website is the only door.
 
