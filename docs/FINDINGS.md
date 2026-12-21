@@ -70,3 +70,9 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.6
 - FounderNet answers `sdk:sessionInvitation` web requests: HTTP 200, and for session creation `{"sessionId":"..."}`. Other web requests still go to Sony.
+
+### Plugin v0.6 results
+- Session creation answered OK (game read the sessionId). Next PSN call failed: `PUT sdk:userProfile /v1/users/<id>/presence/gameData` → 0x80552907, then the game left the room.
+
+### Plugin v0.6.1
+- FounderNet answers every web API request (no PSN): PUT/DELETE → 204, others → 200 `{}`, session create → 200 with sessionId.
