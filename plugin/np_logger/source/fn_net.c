@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <orbis/libkernel.h>
 #include "fn_net.h"
+#ifndef FN_NET_VERSION
+#define FN_NET_VERSION "0.7.1"
+#endif
 
 // ---- sceNet (declared here: the toolchain's resolver prototypes are incomplete)
 typedef struct { uint8_t len, family; uint16_t port; uint32_t addr; uint8_t zero[8]; } FnSockaddrIn;
@@ -25,7 +28,7 @@ int sceNetResolverDestroy(int);
 #define NET_SOL_SOCKET 0xffff
 #define NET_SO_RCVTIMEO 0x1006
 
-enum { CMD_LOGIN = 0, CMD_CREATE = 2, CMD_CONTEXT_START = 100, CMD_CREATE_ROOM = 101, CMD_LEAVE_ROOM = 103 };
+enum { CMD_LOGIN = 0, CMD_CREATE = 2, CMD_SET_CLIENT_VERSION = 13, CMD_CONTEXT_START = 100, CMD_CREATE_ROOM = 101, CMD_LEAVE_ROOM = 103 };
 enum { PKT_REQUEST = 0, PKT_REPLY = 1, PKT_NOTIFY = 2, PKT_SERVERINFO = 3 };
 
 // ---------------------------------------------------------------- protobuf
@@ -188,6 +191,12 @@ static int request(uint16_t cmd, Pb *body, const uint8_t **out, uint32_t *outLen
 
 static void handle_notification(uint16_t type, const uint8_t *d, uint32_t n)
 {
+    if (type == 19 && n >= 4) { // server is signing us out: show why
+        PbR r = { d + 4, d + n }; int f; uint64_t v = 0; const uint8_t *s = NULL; uint32_t l = 0;
+        while (pbr_next(&r, &f, &v, &s, &l))
+            if (f == 2) log_line("server: signed out: %.*s", (int)l, (const char *)s);
+        return;
+    }
     if (type != 10) { log_line("server: notification %u (%u bytes)", type, n); return; }
     if (n < 4) return;
     PbR r = { d + 4, d + n };
@@ -204,6 +213,7 @@ static void handle_notification(uint16_t type, const uint8_t *d, uint32_t n)
     log_line("server: room 0x%llx event 0x%x cause %u player %s", (unsigned long long)room, ev, cause, who);
 }
 
+static void *connect_thread(void *arg);
 static void *reader_thread(void *arg)
 {
     uint8_t hdr[15];
@@ -227,10 +237,13 @@ static void *reader_thread(void *arg)
         }
         free(d);
     }
-    log_line("server: connection lost");
+    log_line("server: connection lost, reconnecting in 10 s");
     g_ready = false;
     sceNetSocketClose(g_sock);
     g_sock = -1;
+    sceKernelUsleep(10 * 1000 * 1000);
+    OrbisPthread th;
+    scePthreadCreate(&th, NULL, connect_thread, NULL, "fn_srv_conn");
     return NULL;
 }
 
@@ -295,6 +308,10 @@ static void *connect_thread(void *arg)
             e = do_login();
         }
         if (e != 0) { log_line("server: login failed (%d)", e); return NULL; }
+        // The server checks the client version (clientversions.cfg) and signs out clients that send none.
+        Pb vb = {0}; pb_str(&vb, 1, "FounderNet-" FN_NET_VERSION);
+        int ve = request(CMD_SET_CLIENT_VERSION, &vb, NULL, NULL, 3000);
+        if (ve != 0) log_line("server: client version not accepted (%d)", ve);
         Pb b = {0}; pb_uint(&b, 1, 1);
         request(CMD_CONTEXT_START, &b, NULL, NULL, 3000);
         log_line("server: signed in as %s", g_name);

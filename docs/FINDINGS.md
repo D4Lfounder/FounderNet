@@ -85,3 +85,10 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 - New `fn_net.c`: shadNet protocol client (TCP 31313). Logs in (creates the account on first run; a random password is saved to config.ini), ContextStart, STUN ping on UDP 31314 so the server records the outside address.
 - Hosting registers the room on the server (CreateRoom) and uses the server's room id; leaving sends LeaveRoom. Without a server, hosting still works locally.
 - config.ini gains `server=` (the FounderNet server address; kept out of this repo) and `password=`.
+
+### Plugin v0.7 results
+- Connected to the server on the LAN, account created, signed in, STUN reply received (outside address seen as 10.0.0.3 on the LAN).
+- ~15 s later the server sent notification 19 (ClientRejected) and closed: clientversions.cfg has `deny empty` and the plugin sent no version.
+
+### Plugin v0.7.1
+- Sends SetClientVersion (`FounderNet-0.7.1`) after login; logs the server's sign-out message; reconnects after a lost connection.

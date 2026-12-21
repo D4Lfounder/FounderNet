@@ -25,8 +25,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000700; // 7.00 (FounderNet v0.7)
-#define FN_VERSION "0.7"
+attr_public uint32_t g_pluginVersion = 0x00000701; // 7.01 (FounderNet v0.7.1)
+#define FN_VERSION "0.7.1"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
