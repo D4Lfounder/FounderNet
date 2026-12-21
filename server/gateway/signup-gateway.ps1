@@ -74,7 +74,10 @@ while ($listener.IsListening) {
         } catch {
             $resp = $_.Exception.Response
             if ($resp) {
-                $text = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd()
+                # Windows PowerShell 5.1 already read the error body into ErrorDetails.
+                $text = "$($_.ErrorDetails.Message)"
+                if (-not $text) { try { $text = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } catch {} }
+                if (-not $text) { $text = '{"message":"Sign-up was refused."}' }
                 Log "sign-up refused: $($in.npid) ($([int]$resp.StatusCode))"
                 Reply $ctx ([int]$resp.StatusCode) $text
             } else {
