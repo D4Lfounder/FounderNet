@@ -49,8 +49,9 @@ while ($listener.IsListening) {
         if ($req.HttpMethod -eq "OPTIONS") { Reply $ctx 204 ""; continue }
         if ($req.HttpMethod -ne "POST")    { Reply $ctx 405 '{"message":"Use the sign-up form."}'; continue }
 
-        # Player's real IP (Funnel adds X-Forwarded-For); used for limits only, never stored elsewhere.
-        $ip = ($req.Headers["X-Forwarded-For"] -split ",")[0].Trim()
+        # Player's real IP: the LAST X-Forwarded-For entry is the one Tailscale Funnel added
+        # (earlier entries come from the client and can be faked). Used for limits only.
+        $ip = (($req.Headers["X-Forwarded-For"] -split ",") | Select-Object -Last 1).Trim()
         if (-not $ip) { $ip = $req.RemoteEndPoint.Address.ToString() }
 
         $now = Get-Date
