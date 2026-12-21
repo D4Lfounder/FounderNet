@@ -125,6 +125,13 @@ NP_HOOK(sceNpSignalingInitialize)
 NP_HOOK(sceNpSignalingSetContextOption)
 NP_HOOK(sceNpSignalingTerminate)
 NP_HOOK(sceNpSignalingTerminateConnection)
+NP_HOOK(sceNetSocket)
+NP_HOOK(sceNetBind)
+NP_HOOK(sceNetSetsockopt)
+NP_HOOK(sceNetConnect)
+NP_HOOK(sceNetSendto)
+NP_HOOK(sceNetGetsockname)
+NP_HOOK(sceNetSocketClose)
 NP_HOOK_CUSTOM(sceNetCtlGetNatInfo)
 NP_HOOK(sceNetCtlGetState)
 NP_HOOK(sceNetCtlGetInfo)
@@ -255,6 +262,13 @@ static HookEntry g_hooks[] = {
     { "libSceNpSignaling.sprx", "sceNpSignalingSetContextOption", &Detour_sceNpSignalingSetContextOption, (void*)&sceNpSignalingSetContextOption_hook, 0 },
     { "libSceNpSignaling.sprx", "sceNpSignalingTerminate", &Detour_sceNpSignalingTerminate, (void*)&sceNpSignalingTerminate_hook, 0 },
     { "libSceNpSignaling.sprx", "sceNpSignalingTerminateConnection", &Detour_sceNpSignalingTerminateConnection, (void*)&sceNpSignalingTerminateConnection_hook, 0 },
+    { "libSceNet.sprx", "sceNetSocket", &Detour_sceNetSocket, (void*)&sceNetSocket_hook, 0 },
+    { "libSceNet.sprx", "sceNetBind", &Detour_sceNetBind, (void*)&sceNetBind_hook, 0 },
+    { "libSceNet.sprx", "sceNetSetsockopt", &Detour_sceNetSetsockopt, (void*)&sceNetSetsockopt_hook, 0 },
+    { "libSceNet.sprx", "sceNetConnect", &Detour_sceNetConnect, (void*)&sceNetConnect_hook, 0 },
+    { "libSceNet.sprx", "sceNetSendto", &Detour_sceNetSendto, (void*)&sceNetSendto_hook, 0 },
+    { "libSceNet.sprx", "sceNetGetsockname", &Detour_sceNetGetsockname, (void*)&sceNetGetsockname_hook, 0 },
+    { "libSceNet.sprx", "sceNetSocketClose", &Detour_sceNetSocketClose, (void*)&sceNetSocketClose_hook, 0 },
     { "libSceNetCtl.sprx", "sceNetCtlGetNatInfo", &Detour_sceNetCtlGetNatInfo, (void*)&sceNetCtlGetNatInfo_hook, 0 },
     { "libSceNetCtl.sprx", "sceNetCtlGetState", &Detour_sceNetCtlGetState, (void*)&sceNetCtlGetState_hook, 0 },
     { "libSceNetCtl.sprx", "sceNetCtlGetInfo", &Detour_sceNetCtlGetInfo, (void*)&sceNetCtlGetInfo_hook, 0 },

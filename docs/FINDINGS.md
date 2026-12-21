@@ -52,3 +52,9 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.5.2 (diagnostic)
 - Wraps the game's signaling handler (`sceNpSignalingCreateContextA`) and its Matching2 room-event, signaling and context callbacks, and logs every event Sony sends before passing it on unchanged.
+
+### Plugin v0.5.2 results
+- No events from Sony reach the game. It quits on its own 32 ms after `GetAccountIdA`, with no failed NP calls.
+
+### Plugin v0.5.3 (diagnostic)
+- Also logs libSceNet socket calls (socket, bind, setsockopt, connect, sendto, getsockname, close) to find what the game rejects after hosting.

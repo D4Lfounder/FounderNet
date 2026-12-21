@@ -24,8 +24,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000502; // 5.02 (FounderNet v0.5.2)
-#define FN_VERSION "0.5.2"
+attr_public uint32_t g_pluginVersion = 0x00000503; // 5.03 (FounderNet v0.5.3)
+#define FN_VERSION "0.5.3"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -649,7 +649,7 @@ static int install_for_lib(const char *lib, int handle)
     return ok;
 }
 
-static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx", "libSceNetCtl.sprx" };
+static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx", "libSceNetCtl.sprx", "libSceNet.sprx" };
 #define FN_NLIBS ((int)(sizeof(g_libs) / sizeof(g_libs[0])))
 static bool g_libDone[FN_NLIBS];
 
