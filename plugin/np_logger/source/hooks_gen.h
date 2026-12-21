@@ -125,6 +125,17 @@ NP_HOOK(sceNpSignalingInitialize)
 NP_HOOK(sceNpSignalingSetContextOption)
 NP_HOOK(sceNpSignalingTerminate)
 NP_HOOK(sceNpSignalingTerminateConnection)
+NP_HOOK(sceNpWebApiInitialize)
+NP_HOOK(sceNpWebApiCreateContext)
+NP_HOOK(sceNpWebApiCreateContextA)
+NP_HOOK_CUSTOM(sceNpWebApiCreateRequest)
+NP_HOOK(sceNpWebApiSendRequest)
+NP_HOOK(sceNpWebApiSendRequest2)
+NP_HOOK(sceNpWebApiGetHttpStatusCode)
+NP_HOOK(sceNpWebApiReadData)
+NP_HOOK(sceNpWebApiDeleteRequest)
+NP_HOOK(sceNpWebApiCreateHandle)
+NP_HOOK(sceNpWebApiAbortRequest)
 NP_HOOK(sceNetSocket)
 NP_HOOK(sceNetBind)
 NP_HOOK(sceNetSetsockopt)
@@ -262,6 +273,17 @@ static HookEntry g_hooks[] = {
     { "libSceNpSignaling.sprx", "sceNpSignalingSetContextOption", &Detour_sceNpSignalingSetContextOption, (void*)&sceNpSignalingSetContextOption_hook, 0 },
     { "libSceNpSignaling.sprx", "sceNpSignalingTerminate", &Detour_sceNpSignalingTerminate, (void*)&sceNpSignalingTerminate_hook, 0 },
     { "libSceNpSignaling.sprx", "sceNpSignalingTerminateConnection", &Detour_sceNpSignalingTerminateConnection, (void*)&sceNpSignalingTerminateConnection_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiInitialize", &Detour_sceNpWebApiInitialize, (void*)&sceNpWebApiInitialize_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiCreateContext", &Detour_sceNpWebApiCreateContext, (void*)&sceNpWebApiCreateContext_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiCreateContextA", &Detour_sceNpWebApiCreateContextA, (void*)&sceNpWebApiCreateContextA_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiCreateRequest", &Detour_sceNpWebApiCreateRequest, (void*)&sceNpWebApiCreateRequest_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiSendRequest", &Detour_sceNpWebApiSendRequest, (void*)&sceNpWebApiSendRequest_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiSendRequest2", &Detour_sceNpWebApiSendRequest2, (void*)&sceNpWebApiSendRequest2_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiGetHttpStatusCode", &Detour_sceNpWebApiGetHttpStatusCode, (void*)&sceNpWebApiGetHttpStatusCode_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiReadData", &Detour_sceNpWebApiReadData, (void*)&sceNpWebApiReadData_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiDeleteRequest", &Detour_sceNpWebApiDeleteRequest, (void*)&sceNpWebApiDeleteRequest_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiCreateHandle", &Detour_sceNpWebApiCreateHandle, (void*)&sceNpWebApiCreateHandle_hook, 0 },
+    { "libSceNpWebApi.sprx", "sceNpWebApiAbortRequest", &Detour_sceNpWebApiAbortRequest, (void*)&sceNpWebApiAbortRequest_hook, 0 },
     { "libSceNet.sprx", "sceNetSocket", &Detour_sceNetSocket, (void*)&sceNetSocket_hook, 0 },
     { "libSceNet.sprx", "sceNetBind", &Detour_sceNetBind, (void*)&sceNetBind_hook, 0 },
     { "libSceNet.sprx", "sceNetSetsockopt", &Detour_sceNetSetsockopt, (void*)&sceNetSetsockopt_hook, 0 },

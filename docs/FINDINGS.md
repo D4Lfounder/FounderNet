@@ -58,3 +58,9 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.5.3 (diagnostic)
 - Also logs libSceNet socket calls (socket, bind, setsockopt, connect, sendto, getsockname, close) to find what the game rejects after hosting.
+
+### Plugin v0.5.3 results
+- After hosting, the game opens two P2P sockets (type 6) and binds them, all OK, then closes them 32 ms later. Sockets are not the cause.
+
+### Plugin v0.5.4 (diagnostic)
+- Logs libSceNpWebApi calls, including the API group and path of each request, to check whether the game creates a PSN session after hosting.

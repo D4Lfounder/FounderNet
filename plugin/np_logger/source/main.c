@@ -24,8 +24,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000503; // 5.03 (FounderNet v0.5.3)
-#define FN_VERSION "0.5.3"
+attr_public uint32_t g_pluginVersion = 0x00000504; // 5.04 (FounderNet v0.5.4)
+#define FN_VERSION "0.5.4"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -604,6 +604,16 @@ IMPL(sceNpMatching2RegisterSignalingCallback) // (ctxId, cb, arg)
     return REAL(sceNpMatching2RegisterSignalingCallback, a, b ? (uint64_t)&wrap_m2_signaling : 0, c, d, e, f, g, h);
 }
 
+// ---- PSN web API (v0.5.4): log which Sony web endpoints the game calls ----
+IMPL(sceNpWebApiCreateRequest) // (userCtxId, apiGroup*, path*, method, contentParam*, requestId*)
+{
+    uint64_t r = REAL(sceNpWebApiCreateRequest, a, b, c, d, e, f, g, h);
+    static const char *methods[] = { "GET", "POST", "PUT", "DELETE", "PATCH" };
+    log_line("web API request: %s %s %s -> 0x%x", (uint32_t)d < 5 ? methods[(uint32_t)d] : "?",
+             b ? (const char *)b : "(null)", c ? (const char *)c : "(null)", (uint32_t)r);
+    return r;
+}
+
 // ---------------------------------------------------------------- installing hooks
 // Libraries can load after the plugin starts (the game loads matchmaking later),
 // so a background thread keeps looking for them.
@@ -649,7 +659,7 @@ static int install_for_lib(const char *lib, int handle)
     return ok;
 }
 
-static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx", "libSceNetCtl.sprx", "libSceNet.sprx" };
+static const char *g_libs[] = { "libSceNpManager.sprx", "libSceNpMatching2.sprx", "libSceNpSignaling.sprx", "libSceNetCtl.sprx", "libSceNet.sprx", "libSceNpWebApi.sprx" };
 #define FN_NLIBS ((int)(sizeof(g_libs) / sizeof(g_libs[0])))
 static bool g_libDone[FN_NLIBS];
 
