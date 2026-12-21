@@ -20,12 +20,13 @@
 #include <orbis/libkernel.h>
 #include <orbis/UserService.h>
 #include "fn_hook.h"
+#include "fn_net.h"
 
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000601; // 6.01 (FounderNet v0.6.1)
-#define FN_VERSION "0.6.1"
+attr_public uint32_t g_pluginVersion = 0x00000700; // 7.00 (FounderNet v0.7)
+#define FN_VERSION "0.7"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -52,7 +53,7 @@ static char g_name[NP_ONLINEID_MAX + 1] = "FN_Player";
 static uint64_t g_accountId;
 
 // ---------------------------------------------------------------- logging
-static void log_line(const char *fmt, ...)
+void log_line(const char *fmt, ...)
 {
     if (g_logFd < 0) return;
     char buf[512];
@@ -478,6 +479,30 @@ IMPL(sceNpMatching2CreateJoinRoomA) // (ctxId, const req*, const optParam*, u32*
             g_me.binAttr[i].binAttr.data = dup_bytes(rq->memberInternalBinAttr[i].data, rq->memberInternalBinAttr[i].dataSize);
         }
     }
+    // Register the room on the FounderNet server so other consoles can find it.
+    {
+        FnBinAttr mem[8], intl[8], ext[8];
+        uint32_t nm = 0, ni = 0, ne = 0;
+        for (uint64_t i = 0; rq && rq->memberInternalBinAttr && i < rq->memberInternalBinAttrs && nm < 8; i++, nm++)
+            mem[nm] = (FnBinAttr){ rq->memberInternalBinAttr[i].id, rq->memberInternalBinAttr[i].data, rq->memberInternalBinAttr[i].dataSize };
+        for (uint64_t i = 0; rq && rq->internalBinAttr && i < rq->internalBinAttrs && ni < 8; i++, ni++)
+            intl[ni] = (FnBinAttr){ rq->internalBinAttr[i].id, rq->internalBinAttr[i].data, rq->internalBinAttr[i].dataSize };
+        for (uint64_t i = 0; rq && rq->externalBinAttr && i < rq->externalBinAttrs && ne < 8; i++, ne++)
+            ext[ne] = (FnBinAttr){ rq->externalBinAttr[i].id, rq->externalBinAttr[i].data, rq->externalBinAttr[i].dataSize };
+        const int32_t *sig = rq ? (const int32_t *)rq->signalingParam : NULL;
+        FnCreateRoom cr = { slots, g_me.teamId, g_room.worldId, g_room.flags, g_room.lobbyId,
+                            mem, nm, intl, ni, ext, ne,
+                            sig != NULL, sig ? (uint32_t)sig[0] : 0, sig ? (uint32_t)sig[1] : 0, sig ? *(const uint16_t *)(sig + 2) : 0 };
+        uint64_t srvRoom; uint32_t srvMember;
+        if (fn_net_create_room(&cr, &srvRoom, &srvMember)) {
+            g_roomId = g_room.roomId = srvRoom;
+            g_me.memberId = (uint16_t)srvMember;
+            log_line("room 0x%llx registered on the FounderNet server (member %u, signaling type %u)",
+                     (unsigned long long)srvRoom, srvMember, cr.sigType);
+        } else {
+            log_line("server not available: room is local only");
+        }
+    }
     g_createResp.roomData = &g_room;
     g_createResp.members.members = &g_me;
     g_createResp.members.membersNum = 1;
@@ -489,7 +514,7 @@ IMPL(sceNpMatching2CreateJoinRoomA) // (ctxId, const req*, const optParam*, u32*
              (unsigned long long)(rq ? rq->externalSearchIntAttrs : 0), (unsigned long long)(rq ? rq->externalSearchBinAttrs : 0),
              (unsigned long long)(rq ? rq->memberInternalBinAttrs : 0));
     uint32_t id = m2_reply((uint16_t)a, M2_EV_CREATE_JOIN_ROOM_A, (const void *)c, (uint32_t *)d, &g_createResp);
-    log_line("room 0x%llx created locally (request %u); you are the owner", (unsigned long long)g_roomId, id);
+    log_line("room 0x%llx ready (request %u); you are the owner", (unsigned long long)g_roomId, id);
     return 0;
 }
 // Room updates a host sends: accept them (local room for now) so the game carries on.
@@ -507,6 +532,7 @@ IMPL(sceNpMatching2LeaveRoom)
 {
     static uint64_t leftRoom;
     leftRoom = g_roomId;
+    fn_net_leave_room(g_roomId);
     uint32_t id = m2_reply((uint16_t)a, M2_EV_LEAVE_ROOM, (const void *)c, (uint32_t *)d, &leftRoom);
     log_line("leave room 0x%llx (request %u)", (unsigned long long)g_roomId, id);
     return 0;
@@ -771,31 +797,57 @@ static void *watch_thread(void *arg)
 }
 
 // ---------------------------------------------------------------- config
+static char g_server[96];
+static char g_password[40];
+
+// Reads "key=value" from the config text into out (up to max-1 chars).
+static bool cfg_get(const char *buf, const char *key, char *out, int max)
+{
+    char k[24]; snprintf(k, sizeof(k), "\n%s=", key);
+    const char *p = strstr(buf, k);
+    if (!p) return false;
+    p += strlen(k);
+    int len = 0;
+    while (p[len] && p[len] != '\r' && p[len] != '\n' && p[len] != ' ' && len < max - 1) { out[len] = p[len]; len++; }
+    out[len] = 0;
+    return len > 0;
+}
+
 static void load_config(void)
 {
+    char buf[1024] = "\n";
+    int n = 0;
     int fd = sceKernelOpen(FN_CONFIG, 0x0000, 0); // O_RDONLY
-    if (fd < 0) {
+    if (fd >= 0) {
+        n = sceKernelRead(fd, buf + 1, sizeof(buf) - 2);
+        sceKernelClose(fd);
+        if (n < 0) n = 0;
+        buf[n + 1] = 0;
+    } else {
         fd = sceKernelOpen(FN_CONFIG, 0x0001 | 0x0200, 0777); // create a starter file
         if (fd >= 0) {
-            const char *t = "# FounderNet settings\n# Your online name: 3-16 letters, digits, - or _\nname=FN_Player\n";
+            const char *t = "# FounderNet settings\n# Your online name: 3-16 letters, digits, - or _\nname=FN_Player\n"
+                            "# FounderNet server address (host or host:port)\nserver=\n";
             sceKernelWrite(fd, t, strlen(t));
             sceKernelClose(fd);
         }
-        return;
     }
-    char buf[1024];
-    int n = sceKernelRead(fd, buf, sizeof(buf) - 1);
-    sceKernelClose(fd);
-    if (n <= 0) return;
-    buf[n] = 0;
-    char *p = strstr(buf, "name=");
-    if (!p) return;
-    p += 5;
-    int len = 0;
     char tmp[NP_ONLINEID_MAX + 1];
-    while (p[len] && p[len] != '\r' && p[len] != '\n' && len < NP_ONLINEID_MAX) { tmp[len] = p[len]; len++; }
-    tmp[len] = 0;
-    if (len >= 3) strcpy(g_name, tmp);
+    if (cfg_get(buf, "name", tmp, sizeof(tmp)) && strlen(tmp) >= 3) strcpy(g_name, tmp);
+    cfg_get(buf, "server", g_server, sizeof(g_server));
+    if (!cfg_get(buf, "password", g_password, sizeof(g_password))) {
+        // First run with a server: make a random password for this console and save it.
+        uint64_t x = sceKernelGetProcessTime() ^ (uint64_t)(uintptr_t)&x ^ 0x9E3779B97F4A7C15ull;
+        for (int i = 0; i < 2; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; }
+        snprintf(g_password, sizeof(g_password), "fn%016llx", (unsigned long long)x);
+        fd = sceKernelOpen(FN_CONFIG, 0x0001 | 0x0008, 0777); // append
+        if (fd >= 0) {
+            char line[80];
+            int l = snprintf(line, sizeof(line), "\n# Server account password (made automatically, keep it)\npassword=%s\n", g_password);
+            sceKernelWrite(fd, line, l);
+            sceKernelClose(fd);
+        }
+    }
 }
 
 static uint64_t name_to_account_id(const char *s)
@@ -830,6 +882,9 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[])
     if (jbr != 0) log_line("warning: sandbox escape failed (0x%x)", jbr);
 
     Notify("cxml://psnotification/tex_icon_system", "FounderNet v" FN_VERSION ": signed in as %s", g_name);
+
+    if (g_server[0]) fn_net_start(g_server, g_name, g_password, g_proc.titleid);
+    else log_line("server: none set (add server= to config.ini), rooms stay local");
 
     if (!scan_libs()) {
         hook_sysmodule();
