@@ -64,3 +64,9 @@ Matching2 must be answered by FounderNet instead of Sony's library: the plugin o
 
 ### Plugin v0.5.4 (diagnostic)
 - Logs libSceNpWebApi calls, including the API group and path of each request, to check whether the game creates a PSN session after hosting.
+
+### Plugin v0.5.4 results: cause found
+- After hosting, the game sends `POST sdk:sessionInvitation /v1/sessions` (PSN session for invites). `sceNpWebApiSendRequest2` returns `0x80552907` without PSN, and 31 ms later the game closes everything ("can't connect").
+
+### Plugin v0.6
+- FounderNet answers `sdk:sessionInvitation` web requests: HTTP 200, and for session creation `{"sessionId":"..."}`. Other web requests still go to Sony.

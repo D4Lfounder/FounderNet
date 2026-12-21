@@ -24,8 +24,8 @@
 attr_public const char *g_pluginName = "foundernet";
 attr_public const char *g_pluginDesc = "FounderNet: PSN replacement for jailbroken PS4s";
 attr_public const char *g_pluginAuth = "Here We Come Studio";
-attr_public uint32_t g_pluginVersion = 0x00000504; // 5.04 (FounderNet v0.5.4)
-#define FN_VERSION "0.5.4"
+attr_public uint32_t g_pluginVersion = 0x00000600; // 6.00 (FounderNet v0.6)
+#define FN_VERSION "0.6"
 
 #define FN_DIR      "/data/FounderNet"
 #define FN_LOGDIR   "/data/FounderNet/logs"
@@ -605,13 +605,67 @@ IMPL(sceNpMatching2RegisterSignalingCallback) // (ctxId, cb, arg)
 }
 
 // ---- PSN web API (v0.5.4): log which Sony web endpoints the game calls ----
-IMPL(sceNpWebApiCreateRequest) // (userCtxId, apiGroup*, path*, method, contentParam*, requestId*)
+// PSN session requests (sdk:sessionInvitation) can't reach Sony, so FounderNet
+// answers them: HTTP 200 with a session id. Other web requests go to Sony as before.
+typedef struct { int32_t httpStatus; int32_t pad; char *errObj; uint64_t errObjSize; uint64_t responseDataSize; } WebRespInfo;
+typedef struct { int64_t id; char body[160]; uint32_t len, pos; } FakeWeb;
+#define MAX_FAKE_WEB 16
+static FakeWeb g_fakeWeb[MAX_FAKE_WEB];
+static char g_sessionId[48];
+
+static FakeWeb *fake_web(int64_t id)
+{
+    for (int i = 0; i < MAX_FAKE_WEB; i++) if (g_fakeWeb[i].id == id && id) return &g_fakeWeb[i];
+    return NULL;
+}
+IMPL(sceNpWebApiCreateRequest) // (userCtxId, apiGroup*, path*, method, contentParam*, s64* requestId)
 {
     uint64_t r = REAL(sceNpWebApiCreateRequest, a, b, c, d, e, f, g, h);
     static const char *methods[] = { "GET", "POST", "PUT", "DELETE", "PATCH" };
-    log_line("web API request: %s %s %s -> 0x%x", (uint32_t)d < 5 ? methods[(uint32_t)d] : "?",
-             b ? (const char *)b : "(null)", c ? (const char *)c : "(null)", (uint32_t)r);
+    const char *grp = b ? (const char *)b : "", *path = c ? (const char *)c : "";
+    log_line("web API request: %s %s %s -> 0x%x", (uint32_t)d < 5 ? methods[(uint32_t)d] : "?", grp, path, (uint32_t)r);
+    if ((int32_t)r == 0 && f && strncmp(grp, "sdk:sessionInvitation", 21) == 0) {
+        static int next;
+        FakeWeb *w = &g_fakeWeb[next++ % MAX_FAKE_WEB];
+        memset(w, 0, sizeof(*w));
+        w->id = *(int64_t *)f;
+        if ((uint32_t)d == 1 && strcmp(path, "/v1/sessions") == 0) { // create session
+            uint64_t t = sceKernelGetProcessTime();
+            snprintf(g_sessionId, sizeof(g_sessionId), "%08x-fn00-4000-8000-%012llx",
+                     (uint32_t)(g_accountId >> 32), (unsigned long long)(t & 0xFFFFFFFFFFFFull));
+            w->len = snprintf(w->body, sizeof(w->body), "{\"sessionId\":\"%s\"}", g_sessionId);
+        } else {
+            w->len = snprintf(w->body, sizeof(w->body), "{}");
+        }
+        log_line("-> FounderNet will answer this session request (id 0x%llx)", (unsigned long long)w->id);
+    }
     return r;
+}
+IMPL(sceNpWebApiSendRequest2) // (s64 requestId, data*, size, WebRespInfo*)
+{
+    FakeWeb *w = fake_web((int64_t)a);
+    if (!w) return REAL(sceNpWebApiSendRequest2, a, b, c, d, e, f, g, h);
+    WebRespInfo *ri = (WebRespInfo *)d;
+    if (ri) { ri->httpStatus = 200; ri->responseDataSize = w->len; ri->errObjSize = 0; }
+    log_line("-> answered session request 0x%llx: HTTP 200 %s", (unsigned long long)a, w->body);
+    return 0;
+}
+IMPL(sceNpWebApiGetHttpStatusCode) // (s64 requestId, s32*)
+{
+    FakeWeb *w = fake_web((int64_t)a);
+    if (!w) return REAL(sceNpWebApiGetHttpStatusCode, a, b, c, d, e, f, g, h);
+    if (b) *(int32_t *)b = 200;
+    return 0;
+}
+IMPL(sceNpWebApiReadData) // (s64 requestId, buf*, size) -> bytes read
+{
+    FakeWeb *w = fake_web((int64_t)a);
+    if (!w) return REAL(sceNpWebApiReadData, a, b, c, d, e, f, g, h);
+    uint32_t n = w->len - w->pos;
+    if (n > (uint32_t)c) n = (uint32_t)c;
+    if (n && b) memcpy((void *)b, w->body + w->pos, n);
+    w->pos += n;
+    return n;
 }
 
 // ---------------------------------------------------------------- installing hooks
