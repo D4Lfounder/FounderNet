@@ -6,7 +6,9 @@ title: FounderNet
 
 Online play for jailbroken PS4s without PSN. A Here We Come Studio (HWC) project.
 
-> **Status:** early development. The server is running; the PS4 plugin hasn't been written yet.
+> **Status:** early development. Hosting through the FounderNet server works (Portal Knights); joining is next.
+
+**[Join FounderNet: make an account](join.html)**
 
 - [How it works](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)

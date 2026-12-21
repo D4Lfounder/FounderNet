@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join FounderNet</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #10131a; color: #e8eaf0; margin: 0; }
+  main { max-width: 520px; margin: 0 auto; padding: 32px 20px; }
+  h1 { margin: 0 0 4px; } .sub { color: #9aa3b5; margin: 0 0 24px; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 6px; border: 1px solid #333a4a; background: #181c26; color: inherit; font-size: 16px; }
+  small { color: #9aa3b5; }
+  button { margin-top: 20px; width: 100%; padding: 12px; border: 0; border-radius: 6px; background: #4c7dff; color: #fff; font-size: 16px; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #msg { margin-top: 16px; padding: 12px; border-radius: 6px; display: none; }
+  #msg.ok { display: block; background: #12331f; } #msg.err { display: block; background: #3a1518; }
+  pre { background: #181c26; padding: 12px; border-radius: 6px; overflow-x: auto; }
+  a { color: #8fb0ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Join FounderNet</h1>
+  <p class="sub">Online play for jailbroken PS4s without PSN. Make your account here, then set up the plugin.</p>
+
+  <form id="f">
+    <label for="npid">Online name</label>
+    <input id="npid" required minlength="3" maxlength="16" pattern="[A-Za-z0-9_\-]{3,16}" autocomplete="username">
+    <small>3–16 letters, numbers, - or _. This is the name other players see.</small>
+
+    <label for="email">Email</label>
+    <input id="email" type="email" required autocomplete="email">
+    <small>Only used for your account. Not shown to anyone.</small>
+
+    <label for="password">Password</label>
+    <input id="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password">
+    <small>At least 8 characters. Use one you don't use anywhere else.</small>
+
+    <label for="key">Invite code</label>
+    <input id="key" autocomplete="off">
+    <small>Ask the FounderNet admin for one.</small>
+
+    <button id="go" type="submit">Create account</button>
+  </form>
+  <div id="msg"></div>
+
+  <h2>After you sign up</h2>
+  <ol>
+    <li>Put <code>foundernet_np_logger.prx</code> in <code>/data/GoldHEN/plugins/</code> and add it to <code>plugins.ini</code> for your game (see the <a href="https://github.com/D4Lfounder/FounderNet/tree/main/plugin">plugin guide</a>).</li>
+    <li>Start the game once so the plugin makes its <code>FounderNet/config.ini</code>.</li>
+    <li>Edit <code>config.ini</code> so it has your account and the server address the admin gave you:
+<pre>name=YourName
+password=YourPassword
+server=address-from-the-admin</pre></li>
+    <li>Start the game again. The popup should say "signed in as YourName".</li>
+  </ol>
+  <p><small>Not affiliated with Sony Interactive Entertainment.</small></p>
+</main>
+<script>
+// The sign-up gateway on the FounderNet server (through Tailscale Funnel; no home IP here).
+const SIGNUP_URL = "https://desktop-r865q9m.tail09e554.ts.net/signup";
+const f = document.getElementById("f"), go = document.getElementById("go"), msg = document.getElementById("msg");
+function show(cls, text) { msg.className = cls; msg.textContent = text; }
+f.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  go.disabled = true; show("", ""); msg.style.display = "none";
+  const body = {
+    npid: f.npid.value.trim(), email: f.email.value.trim(),
+    password: f.password.value, key: f.key.value.trim()
+  };
+  try {
+    const r = await fetch(SIGNUP_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    let data = {}; try { data = await r.json(); } catch (_) {}
+    if (r.ok && data.registered) {
+      show("ok", "Account " + data.npid + " created. Now set up the plugin below.");
+      f.reset();
+    } else {
+      show("err", data.message || data.error || ("Sign-up failed (" + r.status + ")."));
+    }
+  } catch (err) {
+    show("err", "Can't reach the FounderNet server right now. Try again later.");
+  }
+  go.disabled = false;
+});
+</script>
+</body>
+</html>
